@@ -1,53 +1,172 @@
-import { iconSvg } from '../icons.js';
+import { iconSvg, logoSvg } from '../icons.js?v=16';
+
+const fileRow = (kind, name, meta, extra = '') => `
+  <div class="mk-row">
+    <span class="ficon ficon-${kind}">${iconSvg(kind === 'folder' ? 'folder' : kind, 15)}</span>
+    <span class="mk-name">${name}${extra}</span>
+    <span class="mk-meta">${meta}</span>
+  </div>`;
 
 export function renderLanding(container, onLogin, onRegister) {
   container.innerHTML = `
     <div class="landing-page">
       <header class="landing-nav">
-        <a class="landing-brand" href="/" data-link>
-          <span class="landing-logo">${iconSvg('box', 24)}</span>
-          <span>File<span>Box</span></span>
-        </a>
+        <a class="landing-brand" href="/" data-link aria-label="FileBox home">${logoSvg(30)}<span>FileBox</span></a>
         <nav class="landing-links" aria-label="Main navigation">
-          <a href="#features">Fitur</a>
-          <a href="#security">Keamanan</a>
-          <button class="btn btn-ghost" id="landing-login">Masuk</button>
-          <button class="btn btn-primary" id="landing-register">Buat akun</button>
+          <a href="#features">Features</a>
+          <a href="#setup">How it runs</a>
+          <a href="#api">API</a>
         </nav>
+        <div class="landing-actions">
+          <button class="btn btn-ghost" id="landing-login">Sign in</button>
+          <button class="btn btn-primary" id="landing-register">Get started</button>
+        </div>
       </header>
 
       <main>
         <section class="landing-hero">
           <div class="hero-copy">
-            <div class="eyebrow"><span></span> Private cloud storage, made simple</div>
-            <h1>File Anda.<br /><em>Ruang Anda.</em></h1>
-            <p class="hero-lead">Simpan, kelola, dan bagikan file dengan tenang. FileBox menghadirkan cloud pribadi yang ringan, aman, dan berjalan di perangkat Anda sendiri.</p>
+            <p class="kicker">Self-hosted cloud storage</p>
+            <h1>Your files, on your<br />own hardware.</h1>
+            <p class="hero-lead">FileBox is a small private cloud for your home network. One Go binary, encrypted at rest, and light enough for a Raspberry Pi or a mini PC.</p>
             <div class="hero-actions">
-              <button class="btn btn-primary btn-large" id="hero-register">Mulai sekarang →</button>
-              <button class="text-link" id="hero-login">Saya sudah punya akun <span>→</span></button>
+              <button class="btn btn-primary btn-large" id="hero-register">Create an account</button>
+              <button class="btn btn-ghost btn-large" id="hero-login">Sign in</button>
             </div>
-            <div class="hero-note">Gratis untuk memulai <span>•</span> Tanpa kartu kredit</div>
+            <ul class="hero-facts">
+              <li>${iconSvg('check', 14)} Single binary</li>
+              <li>${iconSvg('check', 14)} AES-256-GCM at rest</li>
+              <li>${iconSvg('check', 14)} No Docker needed</li>
+            </ul>
           </div>
-          <div class="hero-visual" aria-label="FileBox dashboard preview">
-            <div class="glow"></div>
-            <div class="preview-window">
-              <div class="preview-top"><div class="window-dots"><i></i><i></i><i></i></div><span>FileBox / My files</span><span class="preview-menu">•••</span></div>
-              <div class="preview-body">
-                <aside><div class="mini-brand">${iconSvg('box', 16)} FileBox</div><div class="mini-nav active">${iconSvg('home', 14)} Beranda</div><div class="mini-nav">${iconSvg('star', 14)} Favorit</div><div class="mini-nav">${iconSvg('users', 14)} Dibagikan</div><div class="mini-storage"><b>Storage</b><div><span></span></div><small>48.2 GB tersedia</small></div></aside>
-                <div class="preview-content"><div class="preview-heading"><div><small>Selamat datang kembali</small><h3>File saya</h3></div><div class="mini-upload">+ Upload</div></div><div class="mini-stats"><div><small>Total files</small><strong>1,284</strong></div><div><small>Used space</small><strong>32.8 GB</strong></div></div><div class="recent-head"><b>File terbaru</b><small>Lihat semua →</small></div><div class="mini-files"><div>${iconSvg('folder', 20)}<span>Projects</span><small>Folder</small></div><div>${iconSvg('image', 20)}<span>mountain.jpg</span><small>2.4 MB</small></div><div>${iconSvg('file', 20)}<span>notes.pdf</span><small>840 KB</small></div></div></div>
+
+          <div class="hero-visual" aria-label="Preview of the FileBox file manager">
+            <div class="mock">
+              <div class="mock-bar"><span class="mock-dots"><i></i><i></i><i></i></span><span class="mock-url">filebox.local / My files</span></div>
+              <div class="mock-body">
+                <aside class="mock-side">
+                  <div class="mock-brand">${logoSvg(18)}<b>FileBox</b></div>
+                  <div class="mock-nav on">${iconSvg('home', 14)} My files</div>
+                  <div class="mock-nav">${iconSvg('heart', 14)} Favorites</div>
+                  <div class="mock-nav">${iconSvg('share', 14)} Shared with me</div>
+                  <div class="mock-nav">${iconSvg('users', 14)} Friends</div>
+                  <div class="mock-storage"><small>Storage</small><div class="mock-track"><span></span></div><small>34.6 GB of 100 GB</small></div>
+                </aside>
+                <div class="mock-main">
+                  <div class="mock-head">
+                    <div><b>My files</b><small>10 items</small></div>
+                    <span class="mock-btn">${iconSvg('upload', 13)} Upload</span>
+                  </div>
+                  <div class="mock-list">
+                    ${fileRow('folder', 'Projects', '—')}
+                    ${fileRow('folder', 'Photos 2026', '—')}
+                    ${fileRow('pdf', 'quarterly-report.pdf', '840 KB', `<em class="mk-tag">${iconSvg('share', 11)} 2</em>`)}
+                    ${fileRow('image', 'mountain-trip.jpg', '4.2 MB')}
+                    ${fileRow('video', 'demo-recording.mp4', '312 MB', `<em class="mk-tag">${iconSvg('lock', 11)}</em>`)}
+                    <div class="mk-row mk-uploading">
+                      <span class="ficon ficon-archive">${iconSvg('archive', 15)}</span>
+                      <span class="mk-name">backup-2026-12.tar.gz<span class="mk-progress"><span></span></span></span>
+                      <span class="mk-meta">Uploading</span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        <section class="trust-strip"><span>Dirancang untuk perangkat Anda</span><span class="trust-line"></span><span>Ringan di resource</span><span class="trust-line"></span><span>Privasi sebagai standar</span></section>
+        <section class="landing-section" id="features">
+          <div class="section-intro">
+            <p class="kicker">Features</p>
+            <h2>Everything a home cloud needs, nothing it doesn't.</h2>
+            <p>Upload, organise, preview and share — with the files staying on a disk you own.</p>
+          </div>
+          <div class="bento">
+            <article class="tile tile-wide">
+              <div class="tile-text">
+                <h3>Encrypted before it touches the disk</h3>
+                <p>Every file is sealed with AES-256-GCM using your server key, and stored under a random name. The original name and type live only in the database.</p>
+              </div>
+              <div class="viz viz-encrypt" aria-hidden="true">
+                <div class="viz-file"><span class="ficon ficon-pdf">${iconSvg('pdf', 16)}</span>quarterly-report.pdf</div>
+                <span class="viz-arrow">${iconSvg('lock', 14)}</span>
+                <code class="viz-cipher">9f3a…c71e.item<br /><span>a4 0e 7b 19 d2 5c 88 f1 3a 6e</span></code>
+              </div>
+            </article>
+            <article class="tile">
+              <h3>Large files, in pieces</h3>
+              <p>Big uploads are split into chunks and put back together on the server, so a slow connection doesn't start over.</p>
+              <div class="viz viz-chunks" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i class="now"></i><i></i><i></i><i></i></div>
+            </article>
+            <article class="tile">
+              <h3>A password on any file</h3>
+              <p>Lock a single file. Previews and downloads ask for its password first.</p>
+              <div class="viz viz-lock" aria-hidden="true"><span>${iconSvg('lock', 14)}</span><span class="viz-dots">••••••••</span></div>
+            </article>
+            <article class="tile">
+              <h3>Share with people you trust</h3>
+              <p>Add friends by email and choose exactly who sees each file.</p>
+              <div class="viz viz-people" aria-hidden="true"><span class="av">R</span><span class="av">B</span><span class="av">S</span><small>Shared with 3 friends</small></div>
+            </article>
+            <article class="tile">
+              <h3>Open it in the browser</h3>
+              <p>Watch video, play audio, and read images and PDFs without downloading them first.</p>
+              <div class="viz viz-player" aria-hidden="true"><span>${iconSvg('play', 12)}</span><span class="viz-seek"><span></span></span><small>1:24 / 4:10</small></div>
+            </article>
+            <article class="tile tile-wide tile-full" id="api">
+              <div class="tile-text">
+                <h3>Script it with API keys</h3>
+                <p>Back up a laptop or sync a phone from a script. Create a key in your profile and call the same REST API the app uses.</p>
+              </div>
+              <pre class="viz viz-code" aria-hidden="true"><span class="c">$</span> curl -H "X-API-Key: fbx_••••" \\
+    https://filebox.local/api/v1/item/list
+<span class="c">{ "success": true, "data": [ … ] }</span></pre>
+            </article>
+          </div>
+        </section>
 
-        <section class="feature-section" id="features"><div class="section-intro"><div class="eyebrow"><span></span> Semua yang Anda butuhkan</div><h2>Cloud pribadi yang terasa<br /><em>sederhana.</em></h2><p>Fokus pada file Anda, bukan konfigurasi yang rumit.</p></div><div class="feature-grid"><article><div class="feature-icon">${iconSvg('lock', 21)}</div><h3>Aman secara default</h3><p>Enkripsi AES-256 menjaga data Anda tetap privat, bahkan saat tersimpan di disk.</p></article><article><div class="feature-icon">${iconSvg('upload', 21)}</div><h3>Upload tanpa batas ribet</h3><p>Upload langsung atau gunakan chunk upload untuk file berukuran besar.</p></article><article><div class="feature-icon">${iconSvg('share', 21)}</div><h3>Bagikan dengan kendali</h3><p>Berbagi file dengan teman tetap aman karena Anda yang menentukan aksesnya.</p></article></div></section>
-        <section class="landing-cta" id="security"><div><div class="eyebrow"><span></span> Data tetap milik Anda</div><h2>Mulai membangun ruang<br />digital Anda sendiri.</h2></div><button class="btn btn-primary btn-large" id="bottom-register">Buat akun gratis →</button></section>
+        <section class="landing-section" id="setup">
+          <div class="section-intro">
+            <p class="kicker">How it runs</p>
+            <h2>Three steps from clone to cloud.</h2>
+          </div>
+          <ol class="steps">
+            <li><span class="step-n">1</span><h3>Build one binary</h3><p>The web app is embedded in the Go server, so there is a single file to copy.</p><code>make build</code></li>
+            <li><span class="step-n">2</span><h3>Point it at MariaDB</h3><p>Set the database, JWT secrets and encryption key in one <b>.env</b> file.</p><code>cp .env.example .env</code></li>
+            <li><span class="step-n">3</span><h3>Run it as a service</h3><p>A systemd unit keeps FileBox running on your mini PC, NUC or Pi.</p><code>systemctl enable --now filebox</code></li>
+          </ol>
+        </section>
+
+        <section class="landing-cta">
+          <div>
+            <h2>Keep your files where you can see them.</h2>
+            <p>Create an account on this FileBox and upload your first file in a minute.</p>
+          </div>
+          <button class="btn btn-primary btn-large" id="bottom-register">Create an account</button>
+        </section>
       </main>
-      <footer class="landing-footer"><span class="landing-brand">${iconSvg('box', 18)} FileBox</span><span>Private storage. Simple by design.</span><span>© 2026 FileBox</span></footer>
+
+      <footer class="landing-footer">
+        <span class="landing-brand small-brand">${logoSvg(22)}<span>FileBox</span></span>
+        <span>Private storage for your own hardware.</span>
+        <span>© 2026 FileBox</span>
+      </footer>
     </div>
   `;
   container.querySelectorAll('#landing-login, #hero-login').forEach((el) => el.addEventListener('click', onLogin));
   container.querySelectorAll('#landing-register, #hero-register, #bottom-register').forEach((el) => el.addEventListener('click', onRegister));
+  const mock = container.querySelector('.mock');
+  if (mock && 'IntersectionObserver' in window) {
+    const io = new IntersectionObserver(([entry]) => {
+      if (!mock.isConnected) { io.disconnect(); return; }
+      mock.classList.toggle('paused', !entry.isIntersecting);
+    });
+    io.observe(mock);
+  }
+  container.querySelectorAll('.landing-links a[href^="#"]').forEach((a) => a.addEventListener('click', (e) => {
+    const target = container.querySelector(a.getAttribute('href'));
+    if (!target) return;
+    e.preventDefault();
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
 }

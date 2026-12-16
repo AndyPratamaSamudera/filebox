@@ -60,3 +60,8 @@ export function iconSvg(name, size = 20) {
   const path = icons[name] || icons.file;
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
 }
+
+// FileBox mark: an off-white box with a sage lid on a graphite tile.
+export function logoSvg(size = 28) {
+  return `<svg class="logo-mark" width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="0.5" y="0.5" width="31" height="31" rx="8.5" fill="#1c1c1a" stroke="#3a3935"/><path d="M8.5 13h15v8.75A2.25 2.25 0 0 1 21.25 24h-10.5A2.25 2.25 0 0 1 8.5 21.75V13Z" fill="#ecebe6"/><path d="M7 9.6C7 8.72 7.72 8 8.6 8h14.8c.88 0 1.6.72 1.6 1.6v1.65c0 .55-.45 1-1 1H8c-.55 0-1-.45-1-1V9.6Z" fill="#9fc6a4"/><rect x="13" y="15.5" width="6" height="2.2" rx="1.1" fill="#1c1c1a"/></svg>`;
+}

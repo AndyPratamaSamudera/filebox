@@ -1,23 +1,56 @@
-import { auth } from '../auth.js';
-import { iconSvg } from '../icons.js';
-import { passwordInputHtml, bindPasswordToggles } from '../ui.js';
+import { auth } from '../auth.js?v=16';
+import { iconSvg, logoSvg } from '../icons.js?v=16';
+import { passwordInputHtml, bindPasswordToggles } from '../ui.js?v=16';
+
+export function authAsideHtml() {
+  return `
+    <aside class="auth-aside" aria-hidden="true">
+      <a class="landing-brand" href="/" data-link tabindex="-1">${logoSvg(30)}<span>FileBox</span></a>
+      <div class="auth-aside-body">
+      <div class="auth-aside-copy">
+        <h2>Your files, on your own hardware.</h2>
+        <ul>
+          <li>${iconSvg('lock', 15)} Encrypted at rest with AES-256-GCM</li>
+          <li>${iconSvg('upload', 15)} Chunked uploads for large files</li>
+          <li>${iconSvg('users', 15)} Private sharing with friends</li>
+        </ul>
+      </div>
+      <div class="auth-stack">
+        <div class="mk-row"><span class="ficon ficon-folder">${iconSvg('folder', 15)}</span><span class="mk-name">Photos 2026</span><span class="mk-meta">128 items</span></div>
+        <div class="mk-row"><span class="ficon ficon-pdf">${iconSvg('pdf', 15)}</span><span class="mk-name">quarterly-report.pdf</span><span class="mk-meta">840 KB</span></div>
+        <div class="mk-row"><span class="ficon ficon-video">${iconSvg('video', 15)}</span><span class="mk-name">demo-recording.mp4</span><span class="mk-meta">312 MB</span></div>
+      </div>
+      </div>
+      <p class="auth-aside-foot">Self-hosted · Your data stays on your server.</p>
+    </aside>`;
+}
 
 export function renderLogin(container, onLogin) {
   container.innerHTML = `
     <div class="auth-page">
-      <div class="auth-card">
-        <div class="auth-brand">
-          <span class="brand-logo">${iconSvg('box', 28)}</span>
-          <h1>FileBox</h1>
+      ${authAsideHtml()}
+      <main class="auth-main">
+        <div class="auth-top">
+          <a class="landing-brand auth-mobile-brand" href="/" data-link>${logoSvg(26)}<span>FileBox</span></a>
+          <a class="auth-back" href="/" data-link>${iconSvg('arrowLeft', 15)} Home</a>
         </div>
-        <form id="login-form" class="auth-form">
-          <input class="input" type="email" name="email" placeholder="Email" required />
-          ${passwordInputHtml({ id: 'login-password', name: 'password', placeholder: 'Password', required: true })}
-          <button class="btn btn-primary btn-block" type="submit">Login</button>
-        </form>
-        <p class="auth-footer">Don't have an account? <a href="/register" data-link>Register</a></p>
-        <div id="login-error" class="alert alert-error hidden"></div>
-      </div>
+        <div class="auth-card">
+          <div class="auth-head">
+            <h1>Sign in</h1>
+            <p>Welcome back. Enter your details to open your files.</p>
+          </div>
+          <form id="login-form" class="auth-form">
+            <div class="field">
+              <label class="input-label" for="login-email">Email</label>
+              <input class="input" type="email" id="login-email" name="email" placeholder="you@example.com" autocomplete="email" required />
+            </div>
+            ${passwordInputHtml({ id: 'login-password', name: 'password', label: 'Password', placeholder: 'Your password', required: true })}
+            <button class="btn btn-primary btn-block btn-large" type="submit">Sign in</button>
+          </form>
+          <div id="login-error" class="alert alert-error hidden"></div>
+          <p class="auth-footer">New to FileBox? <a href="/register" data-link>Create an account</a></p>
+        </div>
+      </main>
     </div>
   `;
 
@@ -58,7 +91,7 @@ function showApiKeyModal(container, apiKey, onClose) {
   modal.className = 'modal-overlay';
   modal.innerHTML = `
     <div class="modal card api-key-modal">
-      <h3>Your API Key</h3>
+      <h3>Your API key</h3>
       <p class="muted">A default API key has been generated for you. Copy it now — it won't be shown again.</p>
       <div class="api-key-box">
         <input class="input" type="text" id="api-key-value" value="${apiKey}" readonly />

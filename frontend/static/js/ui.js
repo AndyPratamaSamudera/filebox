@@ -1,4 +1,4 @@
-import { iconSvg } from './icons.js';
+import { iconSvg } from './icons.js?v=16';
 
 export function passwordInputHtml({ id, label, placeholder, value = '', name, required = false, className = 'input' }) {
   const inputName = name || id;

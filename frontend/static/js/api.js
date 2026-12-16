@@ -1,4 +1,4 @@
-import { auth } from './auth.js';
+import { auth } from './auth.js?v=16';
 
 const BASE = '/api/v1';
 

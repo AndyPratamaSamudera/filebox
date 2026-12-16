@@ -1,24 +1,38 @@
-import { auth } from '../auth.js';
-import { iconSvg } from '../icons.js';
-import { passwordInputHtml, bindPasswordToggles } from '../ui.js';
+import { auth } from '../auth.js?v=16';
+import { iconSvg, logoSvg } from '../icons.js?v=16';
+import { passwordInputHtml, bindPasswordToggles } from '../ui.js?v=16';
+import { authAsideHtml } from './login.js?v=16';
 
 export function renderRegister(container, onRegistered) {
   container.innerHTML = `
     <div class="auth-page">
-      <div class="auth-card">
-        <div class="auth-brand">
-          <span class="brand-logo">${iconSvg('box', 28)}</span>
-          <h1>FileBox</h1>
+      ${authAsideHtml()}
+      <main class="auth-main">
+        <div class="auth-top">
+          <a class="landing-brand auth-mobile-brand" href="/" data-link>${logoSvg(26)}<span>FileBox</span></a>
+          <a class="auth-back" href="/" data-link>${iconSvg('arrowLeft', 15)} Home</a>
         </div>
-        <form id="register-form" class="auth-form">
-          <input class="input" type="email" name="email" placeholder="Email" required />
-          <input class="input" type="text" name="username" placeholder="Username" required />
-          ${passwordInputHtml({ id: 'register-password', name: 'password', placeholder: 'Password', required: true })}
-          <button class="btn btn-primary btn-block" type="submit">Register</button>
-        </form>
-        <p class="auth-footer">Already have an account? <a href="/login" data-link>Login</a></p>
-        <div id="register-error" class="alert alert-error hidden"></div>
-      </div>
+        <div class="auth-card">
+          <div class="auth-head">
+            <h1>Create your account</h1>
+            <p>It takes a minute. You can upload right after.</p>
+          </div>
+          <form id="register-form" class="auth-form">
+            <div class="field">
+              <label class="input-label" for="register-email">Email</label>
+              <input class="input" type="email" id="register-email" name="email" placeholder="you@example.com" autocomplete="email" required />
+            </div>
+            <div class="field">
+              <label class="input-label" for="register-username">Username</label>
+              <input class="input" type="text" id="register-username" name="username" placeholder="e.g. andy" autocomplete="username" required />
+            </div>
+            ${passwordInputHtml({ id: 'register-password', name: 'password', label: 'Password', placeholder: 'Choose a password', required: true })}
+            <button class="btn btn-primary btn-block btn-large" type="submit">Create account</button>
+          </form>
+          <div id="register-error" class="alert alert-error hidden"></div>
+          <p class="auth-footer">Already have an account? <a href="/login" data-link>Sign in</a></p>
+        </div>
+      </main>
     </div>
   `;
 

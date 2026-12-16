@@ -1,12 +1,12 @@
-import { auth } from '../auth.js';
+import { auth } from '../auth.js?v=16';
 import {
   api, uploadItem, uploadByUrl, itemUrl, getUploadConfig, createChunkSession, uploadChunk, completeChunkSession,
   search, listItems, getItemDetail, createFolder, updateItem, deleteItem, listSharedItems, listFavorites,
   listApiKeys, createApiKey, revokeApiKey, revealApiKey,
-} from '../api.js';
-import { iconSvg, fileIconName } from '../icons.js';
-import { passwordInputHtml, bindPasswordToggles } from '../ui.js';
-import { chunkRanges } from '../crypto.js';
+} from '../api.js?v=16';
+import { iconSvg, fileIconName, logoSvg } from '../icons.js?v=16';
+import { passwordInputHtml, bindPasswordToggles } from '../ui.js?v=16';
+import { chunkRanges } from '../crypto.js?v=16';
 
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -97,18 +97,30 @@ export async function renderDashboard(container, onLogout) {
     return `
       <div class="app">
         <aside class="sidebar">
-          <div class="brand"><span class="brand-logo">${iconSvg('box', 22)}</span><span class="brand-name">FileBox</span></div>
+          <div class="brand"><span class="brand-logo">${logoSvg(28)}</span><span class="brand-name">FileBox</span></div>
           <nav class="nav">
-            <button class="nav-item" data-view="files">${iconSvg('home', 18)}<span>My Files</span></button>
+            <button class="nav-item" data-view="files">${iconSvg('home', 18)}<span>My files</span></button>
             <button class="nav-item" data-view="favorites">${iconSvg('heart', 18)}<span>Favorites</span></button>
             <button class="nav-item" data-view="shared">${iconSvg('share', 18)}<span>Shared with me</span></button>
             <button class="nav-item" data-view="friends">${iconSvg('users', 18)}<span>Friends</span></button>
             <button class="nav-item" data-view="profile">${iconSvg('user', 18)}<span>Profile</span></button>
           </nav>
+          <div class="sidebar-foot">
+            <div class="storage">
+              <div class="storage-title">${iconSvg('hardDrive', 14)}<span>Storage</span></div>
+              <div class="storage-track"><div class="storage-fill" id="storage-fill"></div></div>
+              <div class="storage-text" id="storage-text"></div>
+            </div>
+            <div class="user">
+              <span class="user-avatar">${escapeHtml((auth.user?.username || 'U').charAt(0).toUpperCase())}</span>
+              <span class="user-meta"><span class="user-name">${escapeHtml(auth.user?.username || 'User')}</span><span class="user-email">${escapeHtml(auth.user?.email || '')}</span></span>
+              <button class="user-logout" id="sidebar-logout" title="Sign out" aria-label="Sign out">${iconSvg('logOut', 16)}</button>
+            </div>
+          </div>
         </aside>
         <main class="main">
           <header class="page-header">
-            <div class="header-left"><h1 class="page-title" id="page-title">My Files</h1><span class="item-count" id="item-count">0 items</span></div>
+            <div class="header-left"><h1 class="page-title" id="page-title">My files</h1><span class="item-count" id="item-count">0 items</span></div>
             <div class="header-right"></div>
           </header>
           <div id="breadcrumb" class="breadcrumb hidden"></div>
@@ -146,6 +158,7 @@ export async function renderDashboard(container, onLogout) {
     container.querySelectorAll('.bottom-nav-item[data-view]').forEach((btn) => {
       btn.addEventListener('click', () => setView(btn.dataset.view));
     });
+    container.querySelector('#sidebar-logout')?.addEventListener('click', () => logout());
     container.querySelector('#create-folder-btn')?.addEventListener('click', () => openCreateFolder());
     container.querySelector('#upload-btn')?.addEventListener('click', () => openUploadModal());
     container.addEventListener('click', (e) => {
@@ -820,8 +833,8 @@ export async function renderDashboard(container, onLogout) {
 
     const pageTitleEl = container.querySelector('#page-title');
     const itemCountEl = container.querySelector('#item-count');
-    const titles = { files: 'My Files', favorites: 'Favorites', shared: 'Shared with me', friends: 'Friends', profile: 'Profile', search: `Search: ${state.searchQuery}` };
-    if (pageTitleEl) pageTitleEl.textContent = titles[state.view] || 'My Files';
+    const titles = { files: 'My files', favorites: 'Favorites', shared: 'Shared with me', friends: 'Friends', profile: 'Profile', search: `Search: ${state.searchQuery}` };
+    if (pageTitleEl) pageTitleEl.textContent = titles[state.view] || 'My files';
     let count = 0;
     if (state.view === 'search') count = state.searchResults?.length ?? 0;
     else if (state.view === 'favorites') count = (state.favoriteItems ?? []).length;
@@ -829,7 +842,7 @@ export async function renderDashboard(container, onLogout) {
     else if (state.view === 'friends') count = (state.friends ?? []).length;
     else if (state.view === 'profile') count = null;
     else count = (state.items ?? []).length;
-    if (itemCountEl) itemCountEl.textContent = count === null ? '' : `${count} items`;
+    if (itemCountEl) itemCountEl.textContent = count === null ? '' : `${count} ${count === 1 ? 'item' : 'items'}`;
 
     renderBreadcrumb();
     renderAlert();
@@ -860,7 +873,7 @@ export async function renderDashboard(container, onLogout) {
     ` : '';
     const headerBtns = state.view === 'files' ? `
       <div class="header-btns">
-        <button class="btn btn-ghost" id="create-folder-btn" title="New Folder">${iconSvg('plus', 16)}<span class="btn-label">New Folder</span></button>
+        <button class="btn btn-ghost" id="create-folder-btn" title="New folder">${iconSvg('plus', 16)}<span class="btn-label">New folder</span></button>
         <button class="btn btn-primary" id="upload-btn" title="Upload">${iconSvg('upload', 16)}<span class="btn-label">Upload</span></button>
       </div>
     ` : '';
@@ -997,7 +1010,8 @@ export async function renderDashboard(container, onLogout) {
         </div>
       `;
       const rowClass = isFolder ? 'folder-row' : 'file-row';
-      const icon = isFolder ? iconSvg('folder', 18) : iconSvg(fileIconName(item), 18);
+      const kind = isFolder ? 'folder' : fileIconName(item);
+      const icon = `<span class="ficon ficon-${kind}">${iconSvg(kind, 18)}</span>`;
       const isLocked = item.is_locked || item.item_is_locked;
       const nameBtn = isFolder ? `<button class="table-cell table-name open-folder">${icon}<span class="name-text">${escapeHtml(name)}</span></button>`
         : `<button class="table-cell table-name preview-item">${icon}<span class="name-text">${escapeHtml(name)}</span>${isLocked ? `<span class="lock-badge" title="Password protected">${iconSvg('lock', 12)}</span>` : ''}${item.share_count ? `<span class="shared-badge" title="Shared with ${item.share_count} friend${item.share_count === 1 ? '' : 's'}">${iconSvg('share', 12)}</span>` : ''}</button>`;
@@ -1065,11 +1079,13 @@ export async function renderDashboard(container, onLogout) {
     return items.map((item) => {
       const isFolder = item.type === 'folder';
       const name = item.name || item.item_name || '';
-      const icon = isFolder ? iconSvg('folder', 40) : iconSvg(fileIconName(item), 40);
+      const kind = isFolder ? 'folder' : fileIconName(item);
+      const icon = `<span class="ficon ficon-${kind}">${iconSvg(kind, 30)}</span>`;
       return `
         <div class="file-card ${isFolder ? 'folder-card' : 'file-card'}" data-path="${escapeHtml(item.path || item.item_path || '')}" tabindex="0">
           <div class="file-card-icon">${icon}</div>
           <div class="file-card-name">${escapeHtml(name)}</div>
+          <div class="file-card-meta">${isFolder ? 'Folder' : fmtSize(item.size || item.item_size || 0)}</div>
         </div>
       `;
     }).join('');
@@ -1281,7 +1297,7 @@ export async function renderDashboard(container, onLogout) {
     el.innerHTML = `
       <div class="card profile-view">
         <div class="profile-head">
-          <div class="profile-avatar">${iconSvg('user', 32)}</div>
+          <div class="profile-avatar">${escapeHtml((auth.user?.username || 'U').charAt(0).toUpperCase())}</div>
           <div class="profile-meta">
             <div class="profile-name">${escapeHtml(auth.user?.username || 'User')}</div>
             <div class="profile-email muted">${escapeHtml(auth.user?.email || '')}</div>
@@ -1296,7 +1312,7 @@ export async function renderDashboard(container, onLogout) {
         </div>
         <div id="profile-api-keys"></div>
         <div class="profile-actions">
-          <button class="btn btn-danger" id="profile-logout">${iconSvg('logOut', 16)}<span>Logout</span></button>
+          <button class="btn btn-danger" id="profile-logout">${iconSvg('logOut', 16)}<span>Sign out</span></button>
         </div>
       </div>
     `;
@@ -1330,7 +1346,7 @@ export async function renderDashboard(container, onLogout) {
     `).join('');
     el.innerHTML = `
       <div class="card api-keys">
-        <div class="api-keys-head"><h3>API Keys</h3><button class="btn btn-primary" id="create-api-key">${iconSvg('plus', 16)}<span>New Key</span></button></div>
+        <div class="api-keys-head"><h3>API keys</h3><button class="btn btn-primary" id="create-api-key">${iconSvg('plus', 16)}<span>New key</span></button></div>
         ${keyNotice}
         ${rows ? `<div class="api-key-list">${rows}</div>` : '<p class="muted">No API keys yet.</p>'}
       </div>
@@ -1371,18 +1387,18 @@ export async function renderDashboard(container, onLogout) {
     const { id, name, password, key, error } = state.revealKey;
     el.innerHTML = `
       <div class="modal card reveal-key-modal">
-        <div class="modal-head"><h3>Reveal API Key</h3><button class="action-btn modal-close" data-close="reveal-key" aria-label="Close">${iconSvg('close', 16)}</button></div>
+        <div class="modal-head"><h3>Reveal API key</h3><button class="action-btn modal-close" data-close="reveal-key" aria-label="Close">${iconSvg('close', 16)}</button></div>
         <div class="modal-body">
           <p class="muted">Enter your account password to view the key for <strong>${escapeHtml(name)}</strong>.</p>
           ${key ? `
             <div class="form-group">
-              <label class="form-label">API Key</label>
+              <label class="form-label">API key</label>
               <div class="api-key-code-wrap"><code class="api-key-code">${escapeHtml(key)}</code></div>
               <button class="btn btn-ghost btn-sm" id="copy-revealed-key">Copy</button>
             </div>
           ` : `
             <div class="form-group">
-              ${passwordInputHtml({ id: 'reveal-key-password', label: 'Account Password', placeholder: 'Your account password', required: true, name: 'reveal-key-password' })}
+              ${passwordInputHtml({ id: 'reveal-key-password', label: 'Account password', placeholder: 'Your account password', required: true, name: 'reveal-key-password' })}
             </div>
             ${error ? `<div class="alert alert-error">${escapeHtml(error)}</div>` : ''}
             <div class="modal-actions">
@@ -1448,7 +1464,7 @@ export async function renderDashboard(container, onLogout) {
     `;
     el.innerHTML = `
       <div class="modal upload-modal card">
-        <div class="modal-head"><h3>Upload Files</h3><button class="action-btn modal-close" id="close-upload-modal" aria-label="Close">${iconSvg('close', 16)}</button></div>
+        <div class="modal-head"><h3>Upload files</h3><button class="action-btn modal-close" id="close-upload-modal" aria-label="Close">${iconSvg('close', 16)}</button></div>
         <div class="modal-body">
           ${fileList}
           <div class="upload-modal-options">
@@ -1595,7 +1611,7 @@ export async function renderDashboard(container, onLogout) {
     el.classList.remove('hidden');
     el.innerHTML = `
       <div class="modal card">
-        <div class="modal-head"><h3>New Folder</h3><button class="action-btn modal-close" id="close-create-folder" aria-label="Close">${iconSvg('close', 16)}</button></div>
+        <div class="modal-head"><h3>New folder</h3><button class="action-btn modal-close" id="close-create-folder" aria-label="Close">${iconSvg('close', 16)}</button></div>
         <div class="modal-body">
           <label class="muted small form-label">Folder name</label>
           <input type="text" id="folder-name-input" class="input" value="${escapeHtml(state.createFolderName)}" placeholder="e.g. documents" />
@@ -1702,7 +1718,7 @@ export async function renderDashboard(container, onLogout) {
     const locked = state.lockItem.is_locked;
     el.innerHTML = `
       <div class="modal card">
-        <div class="modal-head"><h3>${locked ? 'Change Password' : 'Set Password'}</h3><button class="action-btn modal-close" id="close-lock-modal" aria-label="Close">${iconSvg('close', 16)}</button></div>
+        <div class="modal-head"><h3>${locked ? 'Change password' : 'Set password'}</h3><button class="action-btn modal-close" id="close-lock-modal" aria-label="Close">${iconSvg('close', 16)}</button></div>
         <div class="modal-body">
           <p class="muted small">${locked ? 'Enter a new password to replace the existing one, or leave empty to remove the lock.' : 'Leave empty to remove the lock.'}</p>
           ${passwordInputHtml({ id: 'lock-password', placeholder: 'File password', value: state.lockPassword })}
@@ -1731,7 +1747,7 @@ export async function renderDashboard(container, onLogout) {
     const actionLabel = state.unlockAction === 'preview' ? 'Preview' : 'Download';
     el.innerHTML = `
       <div class="modal card">
-        <div class="modal-head"><h3>${actionLabel} Locked File</h3><button class="action-btn modal-close" id="close-unlock-modal" aria-label="Close">${iconSvg('close', 16)}</button></div>
+        <div class="modal-head"><h3>${actionLabel} locked file</h3><button class="action-btn modal-close" id="close-unlock-modal" aria-label="Close">${iconSvg('close', 16)}</button></div>
         <div class="modal-body">
           <p class="muted small">Enter the file password to ${state.unlockAction === 'preview' ? 'preview' : 'download'} <strong>${escapeHtml(state.unlockItem.name || state.unlockItem.item_name || '')}</strong>.</p>
           ${passwordInputHtml({ id: 'unlock-password', placeholder: 'File password', value: state.unlockPassword })}
@@ -1977,7 +1993,7 @@ export async function renderDashboard(container, onLogout) {
     el.classList.remove('hidden');
     el.innerHTML = `
       <div class="modal card">
-        <div class="modal-head"><h3>Add Friend</h3><button class="action-btn modal-close" id="close-add-friend" aria-label="Close">${iconSvg('close', 16)}</button></div>
+        <div class="modal-head"><h3>Add friend</h3><button class="action-btn modal-close" id="close-add-friend" aria-label="Close">${iconSvg('close', 16)}</button></div>
         <div class="modal-body">
           <input type="email" id="add-friend-email" class="input" value="${escapeHtml(state.addFriendEmail)}" placeholder="friend@example.com" />
         </div>
@@ -2012,7 +2028,7 @@ export async function renderDashboard(container, onLogout) {
       `).join('');
       el.innerHTML = `
         <div class="modal card">
-          <div class="modal-head"><h3>Share Selected Files</h3><button class="action-btn modal-close" id="close-bulk-modal" aria-label="Close">${iconSvg('close', 16)}</button></div>
+          <div class="modal-head"><h3>Share selected files</h3><button class="action-btn modal-close" id="close-bulk-modal" aria-label="Close">${iconSvg('close', 16)}</button></div>
           <div class="modal-body">
             <div class="share-friend-list">${(state.friends ?? []).length > 0 ? friendOptions : '<p class="muted small">No friends yet.</p>'}</div>
           </div>
@@ -2033,7 +2049,7 @@ export async function renderDashboard(container, onLogout) {
     } else {
       el.innerHTML = `
         <div class="modal card">
-          <div class="modal-head"><h3>Set Password</h3><button class="action-btn modal-close" id="close-bulk-modal" aria-label="Close">${iconSvg('close', 16)}</button></div>
+          <div class="modal-head"><h3>Set password</h3><button class="action-btn modal-close" id="close-bulk-modal" aria-label="Close">${iconSvg('close', 16)}</button></div>
           <div class="modal-body">
             ${passwordInputHtml({ id: 'bulk-password', placeholder: 'Leave empty to remove', value: state.bulkPassword })}
           </div>
@@ -2091,7 +2107,7 @@ export async function renderDashboard(container, onLogout) {
   }
 
   function emptyStateHtml(title = 'Nothing here yet', message = 'Upload a file or create a folder to get started.') {
-    return `<div class="empty card"><div class="empty-icon">${iconSvg('box', 48)}</div><h3>${escapeHtml(title)}</h3><p class="muted">${escapeHtml(message)}</p></div>`;
+    return `<div class="empty card"><div class="empty-icon">${iconSvg('folder', 28)}</div><h3>${escapeHtml(title)}</h3><p class="muted">${escapeHtml(message)}</p></div>`;
   }
 
   function fmtSize(bytes) {

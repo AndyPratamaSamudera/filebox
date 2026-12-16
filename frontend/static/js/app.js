@@ -1,8 +1,8 @@
-import { auth } from './auth.js?v=14';
-import { renderLogin } from './pages/login.js?v=14';
-import { renderRegister } from './pages/register.js?v=14';
-import { renderDashboard } from './pages/dashboard.js?v=14';
-import { renderLanding } from './pages/landing.js?v=14';
+import { auth } from './auth.js?v=16';
+import { renderLogin } from './pages/login.js?v=16';
+import { renderRegister } from './pages/register.js?v=16';
+import { renderDashboard } from './pages/dashboard.js?v=16';
+import { renderLanding } from './pages/landing.js?v=16';
 
 const app = document.getElementById('app');
 
