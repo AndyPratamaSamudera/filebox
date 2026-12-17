@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 
@@ -65,6 +66,32 @@ func (r *ChunkUploadRepository) MarkCompleted(ctx context.Context, id string) er
 	_, err := r.db.ExecContext(ctx,
 		`UPDATE chunk_uploads SET completed_at = CURRENT_TIMESTAMP WHERE id = ?`, id)
 	return err
+}
+
+// Claim marks an open session as completed. It returns false when another
+// request already claimed it, so a session is only ever assembled once.
+func (r *ChunkUploadRepository) Claim(ctx context.Context, id string, userID uint64) (bool, error) {
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE chunk_uploads SET completed_at = CURRENT_TIMESTAMP
+		  WHERE id = ? AND user_id = ? AND completed_at IS NULL`, id, userID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// Release reopens a claimed session after a failed assembly so the client can retry.
+func (r *ChunkUploadRepository) Release(ctx context.Context, id string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE chunk_uploads SET completed_at = NULL WHERE id = ?`, id)
+	return err
+}
+
+// ListStaleIDs returns sessions created before the cutoff (finished or not).
+func (r *ChunkUploadRepository) ListStaleIDs(ctx context.Context, before time.Time) ([]string, error) {
+	var ids []string
+	err := r.db.SelectContext(ctx, &ids, `SELECT id FROM chunk_uploads WHERE created_at < ?`, before)
+	return ids, err
 }
 
 // Delete removes a session.

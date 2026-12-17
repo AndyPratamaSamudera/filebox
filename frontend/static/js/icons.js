@@ -40,17 +40,35 @@ const icons = {
   rewind: `<path d="M11 7 4 12l7 5V7Z"/><path d="M20 7 13 12l7 5V7Z"/>`,
   forward: `<path d="m13 7 7 5-7 5V7Z"/><path d="m4 7 7 5-7 5V7Z"/>`,
   volume: `<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/>`,
+  globe: `<circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>`,
+  link: `<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>`,
+  copy: `<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>`,
+  zoomIn: `<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6"/><path d="M8 11h6"/>`,
+  zoomOut: `<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/>`,
+  chevronLeft: `<path d="m15 18-6-6 6-6"/>`,
+  chevronRight: `<path d="m9 18 6-6-6-6"/>`,
+  external: `<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>`,
+  save: `<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>`,
+  wrap: `<path d="M3 6h18"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><path d="M3 18h7"/>`,
+  sheet: `<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h8"/><path d="M12 11v8"/>`,
+  slides: `<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M12 17v4"/><path d="M8 21h8"/>`,
+  doc: `<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/><path d="M8 9h2"/>`,
   volumeOff: `<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="m16 10 5 5M21 10l-5 5"/>`,
 };
 
 export function fileIconName(file) {
-  const mime = (file.mime || '').toLowerCase();
-  const ext = (file.ext || '').toLowerCase().replace('.', '');
+  const name = file.name || file.item_name || '';
+  const mime = (file.mime || file.item_mime || '').toLowerCase();
+  const rawExt = file.ext || file.item_ext || (name.includes('.') ? name.slice(name.lastIndexOf('.')) : '');
+  const ext = rawExt.toLowerCase().replace('.', '');
   if (mime.startsWith('image/')) return 'image';
   if (mime.startsWith('video/')) return 'video';
   if (mime.startsWith('audio/')) return 'music';
   if (mime === 'application/pdf' || ext === 'pdf') return 'pdf';
-  if (mime.startsWith('text/') || ext === 'txt' || ext === 'md') return 'text';
+  if (['doc', 'docx', 'docm', 'odt', 'rtf'].includes(ext)) return 'doc';
+  if (['xls', 'xlsx', 'xlsm', 'ods'].includes(ext)) return 'sheet';
+  if (['ppt', 'pptx', 'pptm', 'odp'].includes(ext)) return 'slides';
+  if (mime.startsWith('text/') || ext === 'txt' || ext === 'md' || ext === 'csv') return 'text';
   if (['js', 'ts', 'jsx', 'tsx', 'go', 'py', 'java', 'c', 'cpp', 'rs', 'html', 'css', 'json'].includes(ext)) return 'code';
   if (['zip', 'tar', 'gz', 'rar', '7z'].includes(ext)) return 'archive';
   return 'file';
@@ -63,5 +81,5 @@ export function iconSvg(name, size = 20) {
 
 // FileBox mark: an off-white box with a sage lid on a graphite tile.
 export function logoSvg(size = 28) {
-  return `<svg class="logo-mark" width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="0.5" y="0.5" width="31" height="31" rx="8.5" fill="#1c1c1a" stroke="#3a3935"/><path d="M8.5 13h15v8.75A2.25 2.25 0 0 1 21.25 24h-10.5A2.25 2.25 0 0 1 8.5 21.75V13Z" fill="#ecebe6"/><path d="M7 9.6C7 8.72 7.72 8 8.6 8h14.8c.88 0 1.6.72 1.6 1.6v1.65c0 .55-.45 1-1 1H8c-.55 0-1-.45-1-1V9.6Z" fill="#9fc6a4"/><rect x="13" y="15.5" width="6" height="2.2" rx="1.1" fill="#1c1c1a"/></svg>`;
+  return `<svg class="logo-mark" width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="0.5" y="0.5" width="31" height="31" rx="8.5" fill="#16191f" stroke="#2a2f3a"/><path d="M8.5 13h15v8.75A2.25 2.25 0 0 1 21.25 24h-10.5A2.25 2.25 0 0 1 8.5 21.75V13Z" fill="#f0f2f5"/><path d="M7 9.6C7 8.72 7.72 8 8.6 8h14.8c.88 0 1.6.72 1.6 1.6v1.65c0 .55-.45 1-1 1H8c-.55 0-1-.45-1-1V9.6Z" fill="#4ade80"/><rect x="13" y="15.5" width="6" height="2.2" rx="1.1" fill="#16191f"/></svg>`;
 }

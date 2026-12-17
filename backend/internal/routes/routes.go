@@ -32,6 +32,7 @@ type Deps struct {
 	ChunkHandler  *handler.ChunkHandler
 	FriendHandler *handler.FriendHandler
 	APIKeyHandler *handler.APIKeyHandler
+	PublicHandler *handler.PublicHandler
 	APIKeyService *service.APIKeyService
 	AdminHandler  *handler.AdminHandler
 }
@@ -41,11 +42,21 @@ func Register(app *fiber.App, deps Deps) {
 	// 1. Register global middlewares
 	app.Use(recover.New())
 	app.Use(middleware.Logger())
-	app.Use(compress.New())
+	app.Use(compress.New(compress.Config{
+		// File bodies are streamed with Range support; compressing them would
+		// break byte offsets and waste CPU on already-compressed media.
+		Next: func(c *fiber.Ctx) bool {
+			p := c.Path()
+			return strings.HasPrefix(p, "/api/v1/item/preview") ||
+				strings.HasPrefix(p, "/api/v1/item/download") ||
+				strings.HasPrefix(p, "/api/v1/public/")
+		},
+	}))
 	app.Use(cors.New(cors.Config{
-		AllowOrigins: "*",
-		AllowHeaders: "Origin, Content-Type, Accept, Authorization, X-Requested-With",
-		AllowMethods: "GET, POST, PUT, DELETE, OPTIONS",
+		AllowOrigins:  "*",
+		AllowHeaders:  "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-API-Key, Range",
+		ExposeHeaders: "Content-Range, Content-Length, Content-Disposition, Accept-Ranges",
+		AllowMethods:  "GET, POST, PUT, DELETE, OPTIONS",
 	}))
 	if deps.RateLimitMax > 0 {
 		app.Use(limiter.New(limiter.Config{
@@ -75,6 +86,23 @@ func Register(app *fiber.App, deps Deps) {
 	auth.Post("/refresh", deps.AuthHandler.Refresh)
 	auth.Post("/logout", deps.AuthHandler.Logout)
 
+	// 3a. Public file links (no sign-in). Password checks are rate limited per
+	// IP so a locked public file cannot be brute-forced.
+	public := api.Group("/public")
+	passwordLimiter := limiter.New(limiter.Config{
+		Max:        20,
+		Expiration: time.Minute,
+		Next:       func(c *fiber.Ctx) bool { return c.Method() != fiber.MethodPost },
+		LimitReached: func(c *fiber.Ctx) error {
+			return utils.Error(c, fiber.StatusTooManyRequests, "too many attempts, try again in a minute")
+		},
+	})
+	public.Get("/:token", deps.PublicHandler.Info)
+	public.Post("/:token/verify", passwordLimiter, deps.PublicHandler.Verify)
+	public.Get("/:token/download", deps.PublicHandler.Download)
+	public.Head("/:token/download", deps.PublicHandler.Download)
+	public.Post("/:token/download", passwordLimiter, deps.PublicHandler.Download)
+
 	// 4. Protected routes (require a valid access token or API key)
 	protected := api.Group("", middleware.Auth(deps.JWT, deps.APIKeyService))
 	protected.Get("/profile", deps.AuthHandler.Profile)
@@ -90,6 +118,8 @@ func Register(app *fiber.App, deps Deps) {
 	items.Delete("/delete", deps.ItemHandler.Delete)
 	items.Get("/download", deps.ItemHandler.Download)
 	items.Get("/preview", deps.ItemHandler.Preview)
+	items.Put("/content", deps.ItemHandler.SaveContent)
+	items.Put("/public", deps.ItemHandler.SetPublic)
 	items.Get("/search", deps.ItemHandler.Search)
 	items.Get("/shared", deps.ItemHandler.Shared)
 	items.Get("/favorites", deps.ItemHandler.Favorites)

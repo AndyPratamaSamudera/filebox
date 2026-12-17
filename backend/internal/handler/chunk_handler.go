@@ -2,6 +2,7 @@ package handler
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -56,6 +57,8 @@ func (h *ChunkHandler) InitChunk(c *fiber.Ctx) error {
 		MIME:      req.MIME,
 		Directory: req.Directory,
 		Password:  req.Password,
+		Favorite:  req.Favorite,
+		ShareWith: splitEmails(req.ShareWith),
 	})
 	if err != nil {
 		return respondError(c, err)
@@ -72,6 +75,20 @@ type initChunkRequest struct {
 	ChunkSize   int    `json:"chunk_size"`
 	TotalChunks int    `json:"total_chunks"`
 	TotalSize   int64  `json:"total_size"`
+	Favorite    bool   `json:"favorite,omitempty"`
+	// ShareWith is a comma-separated list of friend emails, the same format
+	// the direct upload form uses.
+	ShareWith string `json:"share_with,omitempty"`
+}
+
+func splitEmails(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if e := strings.ToLower(strings.TrimSpace(part)); e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 type initChunkResponse struct {

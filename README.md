@@ -16,6 +16,8 @@ minimal RAM. No Docker, no Kubernetes — just one binary managed by systemd.
 - Server-side AES-256-GCM disk encryption using `FILEBOX_ENCRYPTION_KEY`.
 - Optional per-file password lock (previews/downloads require the password).
 - Friends list and explicit file sharing.
+- Public links (`/s/<token>`): anyone with the link can download one file and nothing else. A password-protected file still asks for its password.
+- In-browser viewers: video with HTTP Range streaming (instant seeking), audio, images with zoom and prev/next, PDF, read-only Word/Excel/PowerPoint previews, and a text/code editor that saves back to the encrypted file.
 - API keys for programmatic access (revealed after account-password verification).
 - Optional admin config page (`HAS_ADMIN_PAGE=true`).
 - Swagger UI at `/swagger/`.
@@ -101,7 +103,9 @@ All endpoints under `/api/v1` except auth require a `Bearer <access>` token or a
 | PUT | `/item/update` | Rename, favorite, share, password |
 | DELETE | `/item/delete` | Delete file/folder |
 | GET | `/item/download` | Download file |
-| GET | `/item/preview` | Preview file inline |
+| GET | `/item/preview` | Preview file inline (supports `Range`) |
+| PUT | `/item/content` | Save new text for an editable file |
+| PUT | `/item/public` | Turn a file's public link on or off |
 | GET | `/item/search` | Search by name |
 | GET | `/item/shared` | Files shared with me |
 | GET | `/item/favorites` | Favorite files |
@@ -119,6 +123,9 @@ All endpoints under `/api/v1` except auth require a `Bearer <access>` token or a
 | POST | `/api-keys/:id/reveal` | Reveal plaintext key |
 | DELETE | `/api-keys/:id` | Revoke API key |
 | GET | `/health` | Health check |
+| GET | `/public/:token` | Public file details (no sign-in) |
+| POST | `/public/:token/verify` | Check a locked public file's password (rate limited) |
+| GET/POST | `/public/:token/download` | Download a public file; POST with `password` for locked files |
 
 ## Database schema
 
@@ -136,6 +143,13 @@ Single `filebox` database. Final tables:
 
 See `scripts/schema.sql` for the full DDL.
 
+`items` also stores `plain_size` (the original size; `size` is the encrypted
+size on disk) and the public link fields `is_public`, `public_token` and
+`public_at`. Existing databases are upgraded automatically when the server
+starts (`backend/internal/database/migrate.go`); the same statements are in
+`scripts/migrations/002_public_and_streaming.sql` if you prefer to run them by
+hand. The database user needs `ALTER` and `INDEX` rights for the automatic step.
+
 ## Upload & download flow
 
 **Upload:**
@@ -145,9 +159,12 @@ See `scripts/schema.sql` for the full DDL.
 4. Original name, extension, MIME, and size are kept in the `items` table.
 
 **Download / preview:**
-1. Server decrypts the `.item` file to a temp file using `FILEBOX_ENCRYPTION_KEY`.
-2. If the file has a password hash, the supplied password is verified first.
-3. The file is sent with the original filename and MIME type.
+1. If the file has a password hash, the supplied password is verified first.
+2. The server decrypts on the fly while streaming. Chunked files are decrypted one chunk at a time, so a `Range` request (video seeking, resumed downloads) only reads the chunks it needs. Nothing is written to a temp file.
+3. The file is sent with the original filename and MIME type. HTML, SVG and XML previews are served with `Content-Security-Policy: sandbox`.
+
+**Housekeeping:** unfinished chunk uploads older than 24 hours and stray temp
+files are removed at start and then every hour.
 
 ## Deployment (systemd)
 
@@ -268,8 +285,8 @@ A simple cron backup:
 make build
 sudo systemctl stop filebox
 sudo cp bin/filebox /opt/filebox/filebox
-# Apply any schema changes manually (scripts/schema.sql or ALTER statements)
-sudo systemctl start filebox
+sudo systemctl start filebox   # schema upgrades run automatically on start
+journalctl -u filebox -n 50    # check the start-up log
 ```
 
 ## License

@@ -106,6 +106,10 @@ CREATE TABLE items (
     password_hash   VARCHAR(255) NULL,
     encryption_iv   VARCHAR(255) NULL,
     encryption_tag  VARCHAR(255) NULL,
+    plain_size      BIGINT UNSIGNED NULL,
+    is_public       BOOLEAN NOT NULL DEFAULT FALSE,
+    public_token    VARCHAR(64) NULL,
+    public_at       DATETIME NULL,
     created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_items_user_parent (user_id, parent_id),
@@ -113,6 +117,7 @@ CREATE TABLE items (
     INDEX idx_items_user_favorite (user_id, is_favorite),
     INDEX idx_items_user_path (user_id, path),
     UNIQUE KEY unique_user_path (user_id, path),
+    UNIQUE KEY uq_items_public_token (public_token),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (parent_id) REFERENCES items(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -140,7 +145,8 @@ CREATE TABLE chunk_uploads (
     metadata        JSON NOT NULL,
     created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at    DATETIME NULL,
-    INDEX idx_chunk_uploads_user_id (user_id)
+    INDEX idx_chunk_uploads_user_id (user_id),
+    INDEX idx_chunk_uploads_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE api_keys (

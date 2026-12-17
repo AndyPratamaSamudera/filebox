@@ -1,4 +1,4 @@
-import { auth } from './auth.js?v=16';
+import { auth } from './auth.js?v=17';
 
 const BASE = '/api/v1';
 
@@ -155,4 +155,45 @@ export async function revokeApiKey(id) {
 
 export async function revealApiKey(id, password) {
   return api(`/api-keys/${id}/reveal`, { method: 'POST', body: { password } });
+}
+
+export async function saveItemContent(directory, content, password = '') {
+  return api('/item/content', { method: 'PUT', body: { directory, content, password } });
+}
+
+export async function setItemPublic(directory, isPublic) {
+  return api('/item/public', { method: 'PUT', body: { directory, is_public: isPublic } });
+}
+
+// fetchItemBytes downloads a file's content for in-browser viewers.
+export async function fetchItemBytes(directory, password = '') {
+  const res = await authFetch(itemUrl(directory, 'preview', password));
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    throw new Error(json.message || `could not open file (${res.status})`);
+  }
+  return res.arrayBuffer();
+}
+
+// Public links (no sign-in).
+export async function getPublicFile(token) {
+  const res = await fetch(`${BASE}/public/${encodeURIComponent(token)}`);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) throw new Error(json.message || 'This link is not available.');
+  return json.data;
+}
+
+export async function verifyPublicPassword(token, password) {
+  const res = await fetch(`${BASE}/public/${encodeURIComponent(token)}/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) throw new Error(json.message || 'Incorrect password.');
+  return true;
+}
+
+export function publicDownloadUrl(token) {
+  return `${BASE}/public/${encodeURIComponent(token)}/download`;
 }

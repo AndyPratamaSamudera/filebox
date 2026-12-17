@@ -1,4 +1,4 @@
-import { iconSvg, logoSvg } from '../icons.js?v=16';
+import { iconSvg, logoSvg } from '../icons.js?v=17';
 
 const fileRow = (kind, name, meta, extra = '') => `
   <div class="mk-row">
@@ -105,12 +105,12 @@ export function renderLanding(container, onLogin, onRegister) {
             </article>
             <article class="tile">
               <h3>Share with people you trust</h3>
-              <p>Add friends by email and choose exactly who sees each file.</p>
+              <p>Add friends by email, or turn on a public link that lets anyone download one file — and nothing else.</p>
               <div class="viz viz-people" aria-hidden="true"><span class="av">R</span><span class="av">B</span><span class="av">S</span><small>Shared with 3 friends</small></div>
             </article>
             <article class="tile">
               <h3>Open it in the browser</h3>
-              <p>Watch video, play audio, and read images and PDFs without downloading them first.</p>
+              <p>Stream video with instant seeking, play music, flip through photos, read PDFs and Office files, and edit text and code in place.</p>
               <div class="viz viz-player" aria-hidden="true"><span>${iconSvg('play', 12)}</span><span class="viz-seek"><span></span></span><small>1:24 / 4:10</small></div>
             </article>
             <article class="tile tile-wide tile-full" id="api">

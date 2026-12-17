@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -60,9 +61,10 @@ func (s *LocalStorage) SaveUpload(userID uint64, ext string, content io.Reader) 
 	if err != nil {
 		return "", 0, fmt.Errorf("create storage file: %w", err)
 	}
-	defer f.Close()
-
 	n, err := io.Copy(f, content)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
 	if err != nil {
 		_ = os.Remove(full)
 		return "", 0, fmt.Errorf("write storage file: %w", err)
@@ -82,24 +84,30 @@ func (s *LocalStorage) chunkPath(uploadID string, index int) string {
 	return filepath.Join(s.chunkDir(uploadID), strconv.Itoa(index))
 }
 
-// SaveChunk writes a single chunk for a chunked upload session. It returns
-// the number of bytes written.
+// SaveChunk writes a single chunk for a chunked upload session. The bytes go
+// to a temporary file that is renamed into place, so a crash or a retried
+// request never leaves a half-written chunk behind. It returns the number of
+// bytes written.
 func (s *LocalStorage) SaveChunk(uploadID string, index int, content io.Reader) (int64, error) {
 	dir := s.chunkDir(uploadID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return 0, fmt.Errorf("create chunk dir: %w", err)
 	}
-	full := s.chunkPath(uploadID, index)
-	f, err := os.Create(full)
+	tmp, err := os.CreateTemp(dir, "part-*")
 	if err != nil {
 		return 0, fmt.Errorf("create chunk file: %w", err)
 	}
-	defer f.Close()
-
-	n, err := io.Copy(f, content)
+	n, err := io.Copy(tmp, content)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
 	if err != nil {
-		_ = os.Remove(full)
+		_ = os.Remove(tmp.Name())
 		return 0, fmt.Errorf("write chunk file: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), s.chunkPath(uploadID, index)); err != nil {
+		_ = os.Remove(tmp.Name())
+		return 0, fmt.Errorf("store chunk file: %w", err)
 	}
 	return n, nil
 }
@@ -157,7 +165,12 @@ func (s *LocalStorage) AssembleChunks(uploadID string, chunkCount int, finalPath
 	if err != nil {
 		return 0, fmt.Errorf("create final file: %w", err)
 	}
-	defer out.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = out.Close()
+		}
+	}()
 
 	var total int64
 	for i := 0; i < chunkCount; i++ {
@@ -173,7 +186,32 @@ func (s *LocalStorage) AssembleChunks(uploadID string, chunkCount int, finalPath
 		}
 		total += n
 	}
+	closed = true
+	if err := out.Close(); err != nil {
+		return 0, fmt.Errorf("close final file: %w", err)
+	}
 	return total, nil
+}
+
+// CleanTemp removes leftover files in the temp folder older than maxAge.
+func (s *LocalStorage) CleanTemp(maxAge time.Duration) int {
+	dir := filepath.Join(s.base, DirTemp)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	cutoff := time.Now().Add(-maxAge)
+	removed := 0
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		if os.RemoveAll(filepath.Join(dir, e.Name())) == nil {
+			removed++
+		}
+	}
+	return removed
 }
 
 // DeleteChunkDir removes the temporary chunk directory for an upload session.

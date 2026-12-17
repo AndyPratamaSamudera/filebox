@@ -10,7 +10,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -203,37 +202,6 @@ func (s *ItemService) resolveItemOrShared(ctx context.Context, userID uint64, di
 	return nil, repository.ErrNotFound
 }
 
-// nextUniqueName returns a name that does not already exist under the parent.
-// For files, name is the full name (including extension).
-func (s *ItemService) nextUniqueName(ctx context.Context, userID uint64, parentID *uint64, name string, isFile bool) (string, error) {
-	candidate := name
-	ext := ""
-	base := name
-	if isFile {
-		ext = filepath.Ext(name)
-		base = strings.TrimSuffix(name, ext)
-	}
-	for i := 1; ; i++ {
-		var err error
-		if isFile {
-			_, err = s.repo.GetByParentAndName(ctx, userID, parentID, base+ext, &ext)
-		} else {
-			_, err = s.repo.GetByParentAndName(ctx, userID, parentID, candidate, nil)
-		}
-		if errors.Is(err, repository.ErrNotFound) {
-			return candidate, nil
-		}
-		if err != nil {
-			return "", err
-		}
-		if isFile {
-			candidate = fmt.Sprintf("%s_%d%s", base, i, ext)
-		} else {
-			candidate = fmt.Sprintf("%s_%d", name, i)
-		}
-	}
-}
-
 // List returns the direct children of a folder (root when directory is empty).
 func (s *ItemService) List(ctx context.Context, userID uint64, directory string) ([]entity.Item, error) {
 	parent, err := s.resolveFolder(ctx, userID, directory)
@@ -286,7 +254,7 @@ func (s *ItemService) CreateFolder(ctx context.Context, userID uint64, directory
 	if parent != nil {
 		parentID = &parent.ID
 	}
-	uniqueName, err := s.nextUniqueName(ctx, userID, parentID, name, false)
+	uniqueName, err := uniqueItemName(ctx, s.repo, userID, parentPath, name, false, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -319,19 +287,11 @@ func (s *ItemService) Upload(ctx context.Context, in ItemUploadInput) (*entity.I
 		parentPath = parent.Path
 	}
 
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		return nil, NewUserError("file name is required")
-	}
-	ext := strings.ToLower(filepath.Ext(name))
-	if ext == "" {
-		return nil, NewUserError("only files with an extension can be uploaded")
-	}
-	base := strings.TrimSuffix(name, ext)
-	if err := validateItemName(base); err != nil {
+	name, ext, err := splitFileName(in.Name)
+	if err != nil {
 		return nil, err
 	}
-	uniqueName, err := s.nextUniqueName(ctx, in.UserID, parentID, name, true)
+	uniqueName, err := uniqueItemName(ctx, s.repo, in.UserID, parentPath, name, true, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -345,10 +305,21 @@ func (s *ItemService) Upload(ctx context.Context, in ItemUploadInput) (*entity.I
 		passwordHash = &h
 	}
 
-	plain, err := io.ReadAll(in.Content)
+	var reader io.Reader = in.Content
+	if s.maxDirect > 0 {
+		reader = io.LimitReader(in.Content, s.maxDirect+1)
+	}
+	plain, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, fmt.Errorf("read upload: %w", err)
 	}
+	if s.maxDirect > 0 && int64(len(plain)) > s.maxDirect {
+		return nil, NewUserError("file exceeds direct upload limit; use chunk upload")
+	}
+	if err := checkQuota(ctx, s.userRepo, in.UserID, uint64(len(plain))+entity.EncryptionOverhead); err != nil {
+		return nil, err
+	}
+	plainSize := uint64(len(plain))
 	cipher, iv, tag, err := s.enc.EncryptBytes(plain)
 	if err != nil {
 		return nil, fmt.Errorf("encrypt file: %w", err)
@@ -362,10 +333,6 @@ func (s *ItemService) Upload(ctx context.Context, in ItemUploadInput) (*entity.I
 	ivB64 := base64.StdEncoding.EncodeToString(iv)
 	tagB64 := base64.StdEncoding.EncodeToString(tag)
 
-	mimePtr := &in.MIME
-	if in.MIME == "" {
-		mimePtr = nil
-	}
 	item := &entity.Item{
 		UserID:        in.UserID,
 		ParentID:      parentID,
@@ -373,8 +340,9 @@ func (s *ItemService) Upload(ctx context.Context, in ItemUploadInput) (*entity.I
 		Name:          uniqueName,
 		Ext:           &ext,
 		Path:          itemPath(parentPath, uniqueName),
-		MIME:          mimePtr,
+		MIME:          resolveMIME(in.MIME, ext),
 		Size:          uint64(size),
+		PlainSize:     &plainSize,
 		StoragePath:   relPath,
 		EncryptionIV:  &ivB64,
 		EncryptionTag: &tagB64,
@@ -457,12 +425,8 @@ func (s *ItemService) UploadByURL(ctx context.Context, in ItemUploadByURLInput) 
 		filename = "download.bin"
 	}
 
-	ext := strings.ToLower(filepath.Ext(filename))
-	if ext == "" {
-		return nil, NewUserError("only files with an extension can be uploaded")
-	}
-	base := strings.TrimSuffix(filename, ext)
-	if err := validateItemName(base); err != nil {
+	filename, ext, err := splitFileName(filename)
+	if err != nil {
 		return nil, err
 	}
 
@@ -477,7 +441,7 @@ func (s *ItemService) UploadByURL(ctx context.Context, in ItemUploadByURLInput) 
 		parentPath = parent.Path
 	}
 
-	uniqueName, err := s.nextUniqueName(ctx, in.UserID, parentID, filename, true)
+	uniqueName, err := uniqueItemName(ctx, s.repo, in.UserID, parentPath, filename, true, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -517,6 +481,13 @@ func (s *ItemService) UploadByURL(ctx context.Context, in ItemUploadByURLInput) 
 	if s.maxDirect > 0 && int64(len(plain)) > s.maxDirect {
 		return nil, NewUserError("remote file exceeds direct upload limit")
 	}
+	if len(plain) == 0 {
+		return nil, NewUserError("remote file is empty")
+	}
+	if err := checkQuota(ctx, s.userRepo, in.UserID, uint64(len(plain))+entity.EncryptionOverhead); err != nil {
+		return nil, err
+	}
+	plainSize := uint64(len(plain))
 
 	var passwordHash *string
 	if in.Password != "" {
@@ -537,11 +508,6 @@ func (s *ItemService) UploadByURL(ctx context.Context, in ItemUploadByURLInput) 
 	ivB64 := base64.StdEncoding.EncodeToString(iv)
 	tagB64 := base64.StdEncoding.EncodeToString(tag)
 
-	var mimePtr *string
-	if mimeType != "" {
-		mimePtr = &mimeType
-	}
-
 	item := &entity.Item{
 		UserID:        in.UserID,
 		ParentID:      parentID,
@@ -549,8 +515,9 @@ func (s *ItemService) UploadByURL(ctx context.Context, in ItemUploadByURLInput) 
 		Name:          uniqueName,
 		Ext:           &ext,
 		Path:          itemPath(parentPath, uniqueName),
-		MIME:          mimePtr,
+		MIME:          resolveMIME(mimeType, ext),
 		Size:          uint64(size),
+		PlainSize:     &plainSize,
 		StoragePath:   relPath,
 		EncryptionIV:  &ivB64,
 		EncryptionTag: &tagB64,
@@ -625,7 +592,7 @@ func (s *ItemService) Update(ctx context.Context, userID uint64, directory strin
 		if err := validateItemName(name); err != nil {
 			return nil, err
 		}
-		newName, err := s.nextUniqueName(ctx, userID, item.ParentID, name, false)
+		newName, err := uniqueItemName(ctx, s.repo, userID, parentPath, name, false, item.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -650,7 +617,7 @@ func (s *ItemService) Update(ctx context.Context, userID uint64, directory strin
 		}
 		ext := filepath.Ext(item.Name)
 		newName := name + ext
-		newName, err = s.nextUniqueName(ctx, userID, item.ParentID, newName, true)
+		newName, err = uniqueItemName(ctx, s.repo, userID, parentPath, newName, true, item.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -805,89 +772,119 @@ func (s *ItemService) VerifyPassword(item *entity.Item, password string) error {
 	return nil
 }
 
+// editableExts lists the text formats that can be edited in the browser.
+var editableExts = map[string]bool{
+	".txt": true, ".md": true, ".markdown": true, ".csv": true, ".tsv": true, ".json": true, ".log": true,
+	".xml": true, ".yaml": true, ".yml": true, ".toml": true, ".ini": true, ".conf": true, ".cfg": true,
+	".env": true, ".properties": true, ".sql": true, ".html": true, ".htm": true, ".css": true, ".scss": true,
+	".less": true, ".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".jsx": true, ".tsx": true, ".vue": true,
+	".svelte": true, ".go": true, ".py": true, ".rb": true, ".php": true, ".java": true, ".kt": true,
+	".swift": true, ".dart": true, ".c": true, ".h": true, ".cpp": true, ".hpp": true, ".cs": true, ".rs": true,
+	".lua": true, ".r": true, ".pl": true, ".sh": true, ".bash": true, ".zsh": true, ".bat": true, ".ps1": true,
+	".srt": true, ".vtt": true, ".tex": true, ".rst": true, ".adoc": true, ".gitignore": true, ".dockerfile": true,
+}
+
+// MaxEditableSize is the largest text file that can be opened in the editor.
+const MaxEditableSize = 5 << 20
+
+// IsEditable reports whether a file can be edited as text.
+func IsEditable(item *entity.Item) bool {
+	if item.Type != entity.ItemTypeFile {
+		return false
+	}
+	return editableExts[strings.ToLower(filepath.Ext(item.Name))]
+}
+
+// SaveContent replaces the content of an owned text file. The new bytes are
+// encrypted into a fresh blob; the old blob is removed only after the row
+// points at the new one.
+func (s *ItemService) SaveContent(ctx context.Context, userID uint64, directory string, content []byte, password string) (*entity.Item, error) {
+	item, err := s.resolveItem(ctx, userID, directory)
+	if err != nil {
+		return nil, err
+	}
+	if !IsEditable(item) {
+		return nil, NewUserError("this file type cannot be edited")
+	}
+	if err := s.VerifyPassword(item, password); err != nil {
+		return nil, err
+	}
+	if len(content) > MaxEditableSize {
+		return nil, NewUserError("file is too large to save from the editor")
+	}
+	cipher, iv, tag, err := s.enc.EncryptBytes(content)
+	if err != nil {
+		return nil, fmt.Errorf("encrypt file: %w", err)
+	}
+	newSize := uint64(len(cipher))
+	if newSize > item.Size {
+		if err := checkQuota(ctx, s.userRepo, userID, newSize-item.Size); err != nil {
+			return nil, err
+		}
+	}
+	ext := ""
+	if item.Ext != nil {
+		ext = *item.Ext
+	}
+	relPath, size, err := s.storage.SaveUpload(userID, ext, bytes.NewReader(cipher))
+	if err != nil {
+		return nil, err
+	}
+	ivB64 := base64.StdEncoding.EncodeToString(iv)
+	tagB64 := base64.StdEncoding.EncodeToString(tag)
+	if err := s.repo.ReplaceContent(ctx, item.ID, userID, relPath, uint64(size), uint64(len(content)), ivB64, tagB64); err != nil {
+		_ = s.storage.Delete(relPath)
+		return nil, err
+	}
+	_ = s.storage.Delete(item.StoragePath)
+	if uint64(size) >= item.Size {
+		_ = s.userRepo.AddStorageUsed(ctx, userID, uint64(size)-item.Size, false)
+	} else {
+		_ = s.userRepo.AddStorageUsed(ctx, userID, item.Size-uint64(size), true)
+	}
+	return s.repo.GetByID(ctx, item.ID, userID)
+}
+
+// SetPublic turns the public download link of an owned file on or off. An
+// existing link keeps its token while it stays public; turning it off and on
+// again issues a new link.
+func (s *ItemService) SetPublic(ctx context.Context, userID uint64, directory string, public bool) (*entity.Item, error) {
+	item, err := s.resolveItem(ctx, userID, directory)
+	if err != nil {
+		return nil, err
+	}
+	if item.Type != entity.ItemTypeFile {
+		return nil, NewUserError("only files can be made public")
+	}
+	if public && item.IsPublic && item.PublicToken != nil && *item.PublicToken != "" {
+		return item, nil
+	}
+	var token *string
+	if public {
+		t, err := newPublicToken()
+		if err != nil {
+			return nil, err
+		}
+		token = &t
+	}
+	if err := s.repo.SetPublic(ctx, item.ID, userID, public, token); err != nil {
+		return nil, err
+	}
+	return s.repo.GetByID(ctx, item.ID, userID)
+}
+
+// GetPublic returns the file behind a public link.
+func (s *ItemService) GetPublic(ctx context.Context, token string) (*entity.Item, error) {
+	token = strings.TrimSpace(token)
+	if !publicTokenRe.MatchString(token) {
+		return nil, repository.ErrNotFound
+	}
+	return s.repo.GetByPublicToken(ctx, token)
+}
+
 // StoragePath returns the absolute on-disk path for an item.
 func (s *ItemService) StoragePath(item *entity.Item) string {
 	return s.storage.FullPath(item.StoragePath)
-}
-
-// DecryptToTempPath decrypts a file into a temporary file and returns its path.
-func (s *ItemService) DecryptToTempPath(ctx context.Context, item *entity.Item) (string, error) {
-	srcPath := s.storage.FullPath(item.StoragePath)
-	src, err := os.Open(srcPath)
-	if err != nil {
-		return "", fmt.Errorf("open encrypted file: %w", err)
-	}
-	defer src.Close()
-
-	tempFile, err := os.CreateTemp(filepath.Join(s.storage.Base(), storage.DirTemp), "decrypt-*")
-	if err != nil {
-		return "", fmt.Errorf("create temp file: %w", err)
-	}
-	tempPath := tempFile.Name()
-	defer tempFile.Close()
-
-	if item.IsChunked {
-		if err := s.decryptChunkedFile(tempFile, src, item); err != nil {
-			_ = os.Remove(tempPath)
-			return "", err
-		}
-	} else {
-		if err := s.decryptDirectFile(tempFile, src, item); err != nil {
-			_ = os.Remove(tempPath)
-			return "", err
-		}
-	}
-	return tempPath, nil
-}
-
-func (s *ItemService) decryptDirectFile(out io.Writer, in io.Reader, item *entity.Item) error {
-	if item.EncryptionIV == nil || item.EncryptionTag == nil {
-		return errors.New("missing encryption metadata")
-	}
-	cipher, err := io.ReadAll(in)
-	if err != nil {
-		return fmt.Errorf("read encrypted file: %w", err)
-	}
-	plain, err := s.enc.DecryptBytes(cipher)
-	if err != nil {
-		return fmt.Errorf("decrypt file: %w", err)
-	}
-	if _, err := out.Write(plain); err != nil {
-		return fmt.Errorf("write plaintext: %w", err)
-	}
-	return nil
-}
-
-func (s *ItemService) decryptChunkedFile(out io.Writer, in io.Reader, item *entity.Item) error {
-	if item.ChunkSize == nil || item.ChunkCount == nil || *item.ChunkCount <= 0 {
-		return errors.New("missing chunk metadata")
-	}
-	plainChunkSize := *item.ChunkSize
-	chunkCount := *item.ChunkCount
-	encChunkSize := plainChunkSize + 12 + 16
-
-	for i := 0; i < chunkCount; i++ {
-		expected := encChunkSize
-		if i == chunkCount-1 {
-			expected = plainChunkSize + 12 + 16
-		}
-		buf := make([]byte, expected)
-		n, err := io.ReadFull(in, buf)
-		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-			return fmt.Errorf("read chunk %d: %w", i, err)
-		}
-		if n == 0 {
-			return fmt.Errorf("chunk %d is empty", i)
-		}
-		plain, err := s.enc.DecryptChunk(buf[:n])
-		if err != nil {
-			return fmt.Errorf("decrypt chunk %d: %w", i, err)
-		}
-		if _, err := out.Write(plain); err != nil {
-			return fmt.Errorf("write chunk %d: %w", i, err)
-		}
-	}
-	return nil
 }
 
 // attachShareCounts enriches file items with the number of recipients.

@@ -51,6 +51,14 @@ func main() {
 	}
 	defer db.Close()
 
+	// 2a. Apply idempotent schema upgrades (public links, plaintext sizes).
+	migrateCtx, cancelMigrate := context.WithTimeout(context.Background(), 2*time.Minute)
+	if err := database.Migrate(migrateCtx, db); err != nil {
+		cancelMigrate()
+		log.Fatal().Err(err).Msg("database migration failed; run scripts/migrations/002_public_and_streaming.sql as a MariaDB admin and start again")
+	}
+	cancelMigrate()
+
 	// 3. Initialize filesystem storage
 	st, err := storage.NewLocalStorage(cfg.StoragePath)
 	if err != nil {
@@ -79,7 +87,7 @@ func main() {
 	)
 	authService := service.NewAuthService(userRepo, sessionRepo, jwtManager, cfg)
 	itemService := service.NewItemService(itemRepo, userRepo, st, encService, cfg.UploadMaxDirect)
-	chunkService := service.NewChunkUploadService(chunkRepo, itemRepo, userRepo, st, encService)
+	chunkService := service.NewChunkUploadService(chunkRepo, itemRepo, userRepo, st, encService, itemService, cfg.ChunkSize)
 	friendService := service.NewFriendService(friendRepo, userRepo)
 	apiKeyService := service.NewAPIKeyService(apiKeyRepo, userRepo)
 	adminService := service.NewAdminService(cfg, settingRepo, userRepo)
@@ -91,13 +99,22 @@ func main() {
 	friendHandler := handler.NewFriendHandler(friendService)
 	apiKeyHandler := handler.NewAPIKeyHandler(apiKeyService)
 	adminHandler := handler.NewAdminHandler(adminService)
+	publicHandler := handler.NewPublicHandler(itemService)
+
+	// 6a. Housekeeping: drop abandoned chunk uploads and stray temp files.
+	cleanupCtx, stopCleanup := context.WithCancel(context.Background())
+	defer stopCleanup()
+	go runCleanup(cleanupCtx, chunkService, st)
 
 	// 7. Initialize Fiber + register routes
 	app := fiber.New(fiber.Config{
-		AppName:      cfg.AppName,
-		ReadTimeout:  5 * time.Minute,
-		WriteTimeout: 5 * time.Minute,
-		BodyLimit:    bodyLimit(cfg.UploadMaxDirect),
+		AppName:     cfg.AppName,
+		ReadTimeout: 5 * time.Minute,
+		// No write timeout: large downloads and long video streams can take
+		// longer than any fixed limit on a slow connection.
+		WriteTimeout: 0,
+		IdleTimeout:  2 * time.Minute,
+		BodyLimit:    bodyLimit(cfg.UploadMaxDirect, cfg.ChunkSize),
 		ErrorHandler: errorHandler,
 	})
 	routes.Register(app, routes.Deps{
@@ -109,6 +126,7 @@ func main() {
 		ChunkHandler:  chunkHandler,
 		FriendHandler: friendHandler,
 		APIKeyHandler: apiKeyHandler,
+		PublicHandler: publicHandler,
 		APIKeyService: apiKeyService,
 		AdminHandler:  adminHandler,
 	})
@@ -148,11 +166,39 @@ func errorHandler(c *fiber.Ctx, err error) error {
 }
 
 // bodyLimit picks a request body limit with headroom over the direct upload cap.
-func bodyLimit(uploadMax int64) int {
+func bodyLimit(uploadMax, chunkSize int64) int {
 	const min = 4 << 20 // 4MB floor
-	limit := uploadMax + (4 << 20)
+	biggest := uploadMax
+	if chunkSize > biggest {
+		biggest = chunkSize
+	}
+	limit := biggest + (4 << 20)
 	if limit < min {
 		limit = min
 	}
 	return int(limit)
+}
+
+// runCleanup removes chunk sessions older than a day and temp files older than
+// an hour, once at start and then every hour.
+func runCleanup(ctx context.Context, chunks *service.ChunkUploadService, st *storage.LocalStorage) {
+	clean := func() {
+		if n, err := chunks.CleanupStale(ctx, 24*time.Hour); err != nil {
+			utils.Log.Warn().Err(err).Msg("chunk cleanup failed")
+		} else if n > 0 {
+			utils.Log.Info().Int("sessions", n).Msg("removed stale upload sessions")
+		}
+		st.CleanTemp(time.Hour)
+	}
+	clean()
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			clean()
+		}
+	}
 }

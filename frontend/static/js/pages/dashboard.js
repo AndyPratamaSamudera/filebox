@@ -1,12 +1,13 @@
-import { auth } from '../auth.js?v=16';
+import { auth } from '../auth.js?v=17';
 import {
   api, uploadItem, uploadByUrl, itemUrl, getUploadConfig, createChunkSession, uploadChunk, completeChunkSession,
   search, listItems, getItemDetail, createFolder, updateItem, deleteItem, listSharedItems, listFavorites,
-  listApiKeys, createApiKey, revokeApiKey, revealApiKey,
-} from '../api.js?v=16';
-import { iconSvg, fileIconName, logoSvg } from '../icons.js?v=16';
-import { passwordInputHtml, bindPasswordToggles } from '../ui.js?v=16';
-import { chunkRanges } from '../crypto.js?v=16';
+  listApiKeys, createApiKey, revokeApiKey, revealApiKey, saveItemContent, setItemPublic, fetchItemBytes,
+} from '../api.js?v=17';
+import { viewerKind, mountViewer } from '../viewer.js?v=17';
+import { iconSvg, fileIconName, logoSvg } from '../icons.js?v=17';
+import { passwordInputHtml, bindPasswordToggles } from '../ui.js?v=17';
+import { chunkRanges } from '../crypto.js?v=17';
 
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -66,6 +67,8 @@ export async function renderDashboard(container, onLogout) {
     unlockPassword: '',
     previewItem: null,
     previewPassword: '',
+    publicItem: null,
+    publicBusy: false,
     apiKeys: [],
     newApiKey: null,
     revealKey: null,
@@ -133,6 +136,7 @@ export async function renderDashboard(container, onLogout) {
           <div id="lock-modal" class="modal-backdrop hidden"></div>
           <div id="unlock-modal" class="modal-backdrop hidden"></div>
           <div id="preview-modal" class="modal-backdrop hidden"></div>
+          <div id="public-modal" class="modal-backdrop hidden"></div>
           <div id="add-friend-modal" class="modal-backdrop hidden"></div>
           <div id="reveal-key-modal" class="modal-backdrop hidden"></div>
           <div id="bulk-action-modal" class="modal-backdrop hidden"></div>
@@ -451,15 +455,15 @@ export async function renderDashboard(container, onLogout) {
     for (const item of selected) { try { downloadItem(item, false); } catch {} }
   }
 
+  function currentListItems() {
+    if (state.view === 'search') return state.searchResults ?? [];
+    if (state.view === 'favorites') return state.favoriteItems ?? [];
+    if (state.view === 'shared') return state.sharedItems ?? [];
+    return state.items ?? [];
+  }
+
   function previewKind(item) {
-    const name = item?.name || item?.item_name || '';
-    const mime = String(item?.mime || item?.item_mime || '').toLowerCase();
-    const ext = (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : '').toLowerCase();
-    if (mime.startsWith('video/') || ['mp4', 'webm', 'ogg', 'ogv', 'mov', 'm4v', 'avi', 'mkv'].includes(ext)) return 'video';
-    if (mime.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'oga', 'm4a', 'aac', 'flac', 'weba'].includes(ext)) return 'audio';
-    if (mime.startsWith('image/') || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'avif'].includes(ext)) return 'image';
-    if (mime === 'application/pdf' || ext === 'pdf') return 'pdf';
-    return '';
+    return viewerKind(item);
   }
 
   function openPreview(item, password = '') {
@@ -548,12 +552,6 @@ export async function renderDashboard(container, onLogout) {
       openUnlockModal(item, 'preview');
       return;
     }
-    if (!previewKind(item)) {
-      state.previewItem = item;
-      state.previewPassword = '';
-      update();
-      return;
-    }
     openPreview(item);
   }
 
@@ -635,6 +633,88 @@ export async function renderDashboard(container, onLogout) {
   function closeEditItem() { state.editItem = null; state.editItemName = ''; update(); }
   function openLockModal(item) { state.lockItem = item; state.lockPassword = ''; update(); }
   function closeLockModal() { state.lockItem = null; state.lockPassword = ''; update(); }
+  function publicLink(token) {
+    return `${location.origin}/s/${encodeURIComponent(token)}`;
+  }
+
+  function openPublicModal(item) {
+    state.publicItem = item;
+    state.publicBusy = false;
+    update();
+  }
+
+  function closePublicModal() {
+    state.publicItem = null;
+    update();
+  }
+
+  async function togglePublic(on) {
+    const item = state.publicItem;
+    if (!item || state.publicBusy) return;
+    state.publicBusy = true;
+    update();
+    try {
+      const updated = await setItemPublic(item.path, on);
+      const patch = { is_public: updated.is_public, public_token: updated.public_token };
+      Object.assign(item, patch);
+      for (const list of [state.items, state.favoriteItems, state.searchResults]) {
+        const found = (list ?? []).find((it) => it.path === item.path);
+        if (found && found !== item) Object.assign(found, patch);
+      }
+      showSuccess(on ? 'Public link is on' : 'Public link turned off');
+    } catch (e) {
+      state.error = e.message;
+    } finally {
+      state.publicBusy = false;
+      update();
+      renderContent();
+    }
+  }
+
+  function renderPublicModal() {
+    const el = container.querySelector('#public-modal');
+    if (!el) return;
+    const item = state.publicItem;
+    if (!item) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+    el.classList.remove('hidden');
+    const on = Boolean(item.is_public && item.public_token);
+    const link = on ? publicLink(item.public_token) : '';
+    el.innerHTML = `
+      <div class="modal card public-modal">
+        <div class="modal-head"><h3>Public link</h3><button class="action-btn modal-close" id="close-public-modal" aria-label="Close">${iconSvg('close', 16)}</button></div>
+        <div class="modal-body">
+          <div class="public-file"><span class="ficon ficon-${fileIconName(item)}">${iconSvg(fileIconName(item), 18)}</span><span class="name-text">${escapeHtml(item.name)}</span></div>
+          <label class="switch-row">
+            <span><strong>Anyone with the link</strong><small>${on ? 'People without an account can download this file.' : 'Only you and the friends you share with can open it.'}</small></span>
+            <span class="switch"><input type="checkbox" id="public-toggle" ${on ? 'checked' : ''} ${state.publicBusy ? 'disabled' : ''} /><span class="switch-track"></span></span>
+          </label>
+          ${on ? `
+          <div class="public-link-row">
+            <input class="input" id="public-link" readonly value="${escapeHtml(link)}" aria-label="Public link" />
+            <button class="btn btn-primary" id="copy-public-link">${iconSvg('copy', 15)} Copy</button>
+          </div>
+          <ul class="public-notes">
+            <li>${iconSvg('download', 14)} Visitors can only download. They cannot preview, rename, delete or see your other files.</li>
+            ${item.is_locked ? `<li>${iconSvg('lock', 14)} This file has a password. Visitors must enter the same password to download.</li>` : `<li>${iconSvg('lock', 14)} Add a password to the file if only some people should be able to download it.</li>`}
+            <li>${iconSvg('close', 14)} Turning the link off stops it working straight away. Turning it on again creates a new link.</li>
+          </ul>` : ''}
+        </div>
+        <div class="modal-actions">
+          ${on ? `<a class="btn btn-ghost" href="${escapeHtml(link)}" target="_blank" rel="noopener">${iconSvg('external', 15)} Open page</a>` : ''}
+          <button class="btn btn-primary" id="done-public">Done</button>
+        </div>
+      </div>`;
+    el.querySelector('#close-public-modal').addEventListener('click', closePublicModal);
+    el.querySelector('#done-public').addEventListener('click', closePublicModal);
+    el.querySelector('#public-toggle').addEventListener('change', (e) => togglePublic(e.target.checked));
+    el.querySelector('#copy-public-link')?.addEventListener('click', async (e) => {
+      const input = el.querySelector('#public-link');
+      try { await navigator.clipboard.writeText(input.value); } catch { input.select(); document.execCommand('copy'); }
+      e.currentTarget.innerHTML = `${iconSvg('check', 15)} Copied`;
+    });
+    el.onclick = (e) => { if (e.target === el) closePublicModal(); };
+  }
+
   async function openShareModal(item) {
     state.shareItem = item;
     state.shareRecipients = new Set();
@@ -752,6 +832,8 @@ export async function renderDashboard(container, onLogout) {
       ext,
       mime: file.type || 'application/octet-stream',
       password: meta.password || '',
+      favorite: Boolean(meta.favorite),
+      share_with: meta.share_with || '',
       chunk_size: cs,
       total_chunks: totalChunks,
       total_size: totalSize,
@@ -851,6 +933,7 @@ export async function renderDashboard(container, onLogout) {
     renderCreateFolderModal();
     renderEditItemModal();
     renderShareModal();
+    renderPublicModal();
     renderLockModal();
     renderUnlockModal();
     renderPreviewModal();
@@ -1004,6 +1087,7 @@ export async function renderDashboard(container, onLogout) {
           <button class="action-btn" data-action="rename-item" title="Rename">${iconSvg('edit', 16)}</button>
           ${isFolder ? '' : `<button class="action-btn ${item.is_favorite ? 'active' : ''}" data-action="toggle-fav" title="${item.is_favorite ? 'Unstar' : 'Star'}">${iconSvg(item.is_favorite ? 'star' : 'starOff', 16)}</button>`}
           ${isFolder ? '' : `<button class="action-btn ${item.share_count ? 'active' : ''}" data-action="share-item" title="${item.share_count ? `Shared with ${item.share_count} friend${item.share_count === 1 ? '' : 's'}` : 'Share'}">${iconSvg('share', 16)}</button>`}
+          ${isFolder ? '' : `<button class="action-btn ${item.is_public ? 'active' : ''}" data-action="public-item" title="${item.is_public ? 'Public link is on' : 'Public link'}">${iconSvg('globe', 16)}</button>`}
           ${isFolder ? '' : `<button class="action-btn ${item.is_locked ? 'active' : ''}" data-action="lock-item" title="${item.is_locked ? 'Change password' : 'Set password'}">${iconSvg('lock', 16)}</button>`}
           ${isFolder ? '' : `<button class="action-btn" data-action="download-item" title="Download">${iconSvg('download', 16)}</button>`}
           <button class="action-btn danger" data-action="delete-item" title="Delete">${iconSvg('trash', 16)}</button>
@@ -1014,7 +1098,7 @@ export async function renderDashboard(container, onLogout) {
       const icon = `<span class="ficon ficon-${kind}">${iconSvg(kind, 18)}</span>`;
       const isLocked = item.is_locked || item.item_is_locked;
       const nameBtn = isFolder ? `<button class="table-cell table-name open-folder">${icon}<span class="name-text">${escapeHtml(name)}</span></button>`
-        : `<button class="table-cell table-name preview-item">${icon}<span class="name-text">${escapeHtml(name)}</span>${isLocked ? `<span class="lock-badge" title="Password protected">${iconSvg('lock', 12)}</span>` : ''}${item.share_count ? `<span class="shared-badge" title="Shared with ${item.share_count} friend${item.share_count === 1 ? '' : 's'}">${iconSvg('share', 12)}</span>` : ''}</button>`;
+        : `<button class="table-cell table-name preview-item">${icon}<span class="name-text">${escapeHtml(name)}</span>${isLocked ? `<span class="lock-badge" title="Password protected">${iconSvg('lock', 12)}</span>` : ''}${item.share_count ? `<span class="shared-badge" title="Shared with ${item.share_count} friend${item.share_count === 1 ? '' : 's'}">${iconSvg('share', 12)}</span>` : ''}${item.is_public && !isShared ? `<span class="public-badge" title="Anyone with the link can download">${iconSvg('globe', 12)}</span>` : ''}</button>`;
       return `<div class="table-row ${rowClass}" data-path="${escapeHtml(path)}">${check}${nameBtn}<span class="table-cell muted">${size}</span><span class="table-cell muted">${date}</span>${actionCell}</div>`;
     }).join('');
   }
@@ -1044,6 +1128,11 @@ export async function renderDashboard(container, onLogout) {
       const path = btn.closest('.table-row').dataset.path;
       const item = items.find((it) => (it.path || it.item_path) === path);
       btn.addEventListener('click', () => openShareModal(item));
+    });
+    el.querySelectorAll('[data-action="public-item"]').forEach((btn) => {
+      const path = btn.closest('.table-row').dataset.path;
+      const item = items.find((it) => (it.path || it.item_path) === path);
+      btn.addEventListener('click', () => openPublicModal(item));
     });
     el.querySelectorAll('[data-action="lock-item"]').forEach((btn) => {
       const path = btn.closest('.table-row').dataset.path;
@@ -1151,6 +1240,7 @@ export async function renderDashboard(container, onLogout) {
       menuItems.push({ action: 'rename', label: 'Rename', icon: 'edit' });
       menuItems.push({ action: 'favorite', label: item.is_favorite ? 'Remove from favorites' : 'Add to favorites', icon: item.is_favorite ? 'starOff' : 'star' });
       menuItems.push({ action: 'share', label: item.share_count ? `Shared (${item.share_count})` : 'Share', icon: 'share' });
+      menuItems.push({ action: 'public', label: item.is_public ? 'Public link (on)' : 'Public link', icon: 'globe' });
       menuItems.push({ action: 'lock', label: item.is_locked ? 'Change password' : 'Set password', icon: 'lock' });
       menuItems.push({ action: 'delete', label: 'Delete', icon: 'trash', danger: true });
     }
@@ -1184,6 +1274,7 @@ export async function renderDashboard(container, onLogout) {
         else if (action === 'rename') openEditItem(item);
         else if (action === 'favorite') toggleFavorite(item);
         else if (action === 'share') openShareModal(item);
+        else if (action === 'public') openPublicModal(item);
         else if (action === 'lock') openLockModal(item);
         else if (action === 'delete') deleteItemByPath(item);
       });
@@ -1795,6 +1886,33 @@ export async function renderDashboard(container, onLogout) {
     el.classList.remove('hidden');
     container.classList.toggle('preview-media-open', kind === 'video' || kind === 'image');
     const url = itemUrl(item.path || item.item_path, 'preview', state.previewPassword);
+    el.classList.toggle('viewer-backdrop', kind !== 'video');
+    if (kind !== 'video') {
+      const path = item.path || item.item_path;
+      const password = state.previewPassword;
+      const isSharedItem = state.view === 'shared' || Boolean(item.owner_name);
+      previewCleanup = mountViewer(el, {
+        item,
+        kind,
+        url,
+        canEdit: !isSharedItem,
+        gallery: kind === 'image' ? currentListItems().filter((it) => it.type !== 'folder' && viewerKind(it) === 'image' && !(it.is_locked || it.item_is_locked)) : [],
+        onNavigate: (next) => { state.previewItem = next; state.previewPassword = ''; update(); },
+        onClose: closePreview,
+        onDownload: () => openFileUrl(path, 'download', password, name),
+        fetchBytes: () => fetchItemBytes(path, password),
+        saveContent: (text) => saveItemContent(path, text, password),
+        onSaved: (updated) => {
+          for (const list of [state.items, state.favoriteItems, state.searchResults]) {
+            const found = (list ?? []).find((it) => it.path === path);
+            if (found && updated) Object.assign(found, { size: updated.size });
+          }
+          showSuccess('Changes saved');
+          renderContent();
+        },
+      });
+      return;
+    }
     let content = '';
     if (kind === 'video') content = `
       <div class="preview-video-stage" id="preview-video-stage">
@@ -1824,10 +1942,6 @@ export async function renderDashboard(container, onLogout) {
           </div>
         </div>
       </div>`;
-    else if (kind === 'audio') content = `<audio class="preview-audio" controls autoplay src="${escapeHtml(url)}">Your browser cannot play this audio.</audio>`;
-    else if (kind === 'image') content = `<img class="preview-image" src="${escapeHtml(url)}" alt="${escapeHtml(name)}" />`;
-    else if (kind === 'pdf') content = `<iframe class="preview-pdf" src="${escapeHtml(url)}" title="${escapeHtml(name)}"></iframe>`;
-    else content = `<div class="preview-unsupported"><div class="file-card-icon">${iconSvg('file', 42)}</div><h4>Preview tidak tersedia</h4><p class="muted small">Format ini tidak dapat dijalankan langsung di browser. Silakan download file untuk membukanya.</p></div>`;
     const videoControls = '';
     el.innerHTML = `
       <div class="modal card preview-modal ${kind === 'video' ? 'preview-video-viewer' : ''}">

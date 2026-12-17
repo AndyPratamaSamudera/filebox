@@ -1,10 +1,6 @@
 package handler
 
 import (
-	"fmt"
-	"mime"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -338,18 +334,7 @@ func (h *ItemHandler) Download(c *fiber.Ctx) error {
 	if err := h.svc.VerifyPassword(item, req.Password); err != nil {
 		return respondError(c, err)
 	}
-	tempPath, err := h.svc.DecryptToTempPath(c.Context(), item)
-	if err != nil {
-		utils.Log.Error().Err(err).Uint64("item_id", item.ID).Str("path", item.Path).Msg("failed to decrypt file for download")
-		return respondError(c, err)
-	}
-	defer func() { _ = removeFile(tempPath) }()
-
-	c.Set(fiber.HeaderContentDisposition, fmt.Sprintf(`attachment; filename="%s"`, item.Name))
-	if item.MIME != nil && *item.MIME != "" {
-		c.Set(fiber.HeaderContentType, *item.MIME)
-	}
-	return c.SendFile(tempPath)
+	return serveItem(c, h.svc, item, "attachment")
 }
 
 // Preview godoc
@@ -380,25 +365,7 @@ func (h *ItemHandler) Preview(c *fiber.Ctx) error {
 	if err := h.svc.VerifyPassword(item, req.Password); err != nil {
 		return respondError(c, err)
 	}
-	tempPath, err := h.svc.DecryptToTempPath(c.Context(), item)
-	if err != nil {
-		utils.Log.Error().Err(err).Uint64("item_id", item.ID).Str("path", item.Path).Msg("failed to decrypt file for preview")
-		return respondError(c, err)
-	}
-	defer func() { _ = removeFile(tempPath) }()
-
-	c.Set(fiber.HeaderContentDisposition, fmt.Sprintf(`inline; filename="%s"`, item.Name))
-	contentType := ""
-	if item.MIME != nil {
-		contentType = strings.TrimSpace(*item.MIME)
-	}
-	if contentType == "" || contentType == "application/octet-stream" {
-		contentType = mime.TypeByExtension(filepath.Ext(item.FullName()))
-	}
-	if contentType != "" {
-		c.Set(fiber.HeaderContentType, contentType)
-	}
-	return c.SendFile(tempPath)
+	return serveItem(c, h.svc, item, "inline")
 }
 
 // Search godoc
@@ -466,9 +433,71 @@ func (h *ItemHandler) Favorites(c *fiber.Ctx) error {
 	return utils.JSON(c, "favorites fetched", items)
 }
 
-func removeFile(path string) error {
-	if path == "" {
-		return nil
+// ItemContentRequest is the body of PUT /item/content.
+type ItemContentRequest struct {
+	Directory string `json:"directory"`
+	Content   string `json:"content"`
+	Password  string `json:"password,omitempty"`
+}
+
+// SaveContent godoc
+// @Summary      Save the text of an editable file
+// @Tags         item
+// @Accept       json
+// @Produce      json
+// @Param        body body ItemContentRequest true "File path and new text"
+// @Success      200 {object} utils.Response
+// @Security     BearerAuth
+// @Router       /item/content [put]
+func (h *ItemHandler) SaveContent(c *fiber.Ctx) error {
+	userID, ok := h.UserID(c)
+	if !ok {
+		return utils.Error(c, fiber.StatusUnauthorized, "unauthorized")
 	}
-	return os.Remove(path)
+	var req ItemContentRequest
+	if err := c.BodyParser(&req); err != nil {
+		return utils.ValidationError(c, "invalid request body", err.Error())
+	}
+	if req.Directory == "" {
+		return utils.ValidationError(c, "directory is required", "")
+	}
+	item, err := h.svc.SaveContent(c.Context(), userID, req.Directory, []byte(req.Content), req.Password)
+	if err != nil {
+		return respondError(c, err)
+	}
+	return utils.JSON(c, "file saved", item)
+}
+
+// ItemPublicRequest is the body of PUT /item/public.
+type ItemPublicRequest struct {
+	Directory string `json:"directory"`
+	IsPublic  bool   `json:"is_public"`
+}
+
+// SetPublic godoc
+// @Summary      Turn a file's public download link on or off
+// @Tags         item
+// @Accept       json
+// @Produce      json
+// @Param        body body ItemPublicRequest true "File path and public flag"
+// @Success      200 {object} utils.Response
+// @Security     BearerAuth
+// @Router       /item/public [put]
+func (h *ItemHandler) SetPublic(c *fiber.Ctx) error {
+	userID, ok := h.UserID(c)
+	if !ok {
+		return utils.Error(c, fiber.StatusUnauthorized, "unauthorized")
+	}
+	var req ItemPublicRequest
+	if err := c.BodyParser(&req); err != nil {
+		return utils.ValidationError(c, "invalid request body", err.Error())
+	}
+	if req.Directory == "" {
+		return utils.ValidationError(c, "directory is required", "")
+	}
+	item, err := h.svc.SetPublic(c.Context(), userID, req.Directory, req.IsPublic)
+	if err != nil {
+		return respondError(c, err)
+	}
+	return utils.JSON(c, "public link updated", item)
 }

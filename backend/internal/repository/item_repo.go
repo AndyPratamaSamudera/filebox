@@ -29,10 +29,10 @@ func (r *ItemRepository) DB() *sqlx.DB {
 // Create inserts a new item and returns the created row.
 func (r *ItemRepository) Create(ctx context.Context, item *entity.Item) (*entity.Item, error) {
 	res, err := r.db.ExecContext(ctx,
-		`INSERT INTO items (user_id, parent_id, type, name, ext, path, mime, size, storage_path, checksum,
+		`INSERT INTO items (user_id, parent_id, type, name, ext, path, mime, size, plain_size, storage_path, checksum,
 		                    is_chunked, chunk_count, chunk_size, is_favorite, password_hash, encryption_iv, encryption_tag)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		item.UserID, item.ParentID, item.Type, item.Name, item.Ext, item.Path, item.MIME, item.Size, item.StoragePath,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		item.UserID, item.ParentID, item.Type, item.Name, item.Ext, item.Path, item.MIME, item.Size, item.PlainSize, item.StoragePath,
 		item.Checksum, item.IsChunked, item.ChunkCount, item.ChunkSize, item.IsFavorite, item.PasswordHash, item.EncryptionIV, item.EncryptionTag)
 	if err != nil {
 		return nil, fmt.Errorf("insert item: %w", err)
@@ -192,6 +192,50 @@ func (r *ItemRepository) SetPassword(ctx context.Context, id, userID uint64, has
 	return err
 }
 
+// ReplaceContent points a file at a new encrypted blob (used when a text file
+// is edited). The file becomes a single-block (non-chunked) file.
+func (r *ItemRepository) ReplaceContent(ctx context.Context, id, userID uint64, storagePath string, size, plainSize uint64, iv, tag string) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE items
+		    SET storage_path = ?, size = ?, plain_size = ?, encryption_iv = ?, encryption_tag = ?,
+		        is_chunked = 0, chunk_count = NULL, chunk_size = NULL
+		  WHERE id = ? AND user_id = ? AND type = 'file'`,
+		storagePath, size, plainSize, iv, tag, id, userID)
+	return err
+}
+
+// SetPublic turns the public download link of a file on or off. Turning it
+// off clears the token so an old link stops working.
+func (r *ItemRepository) SetPublic(ctx context.Context, id, userID uint64, public bool, token *string) error {
+	if public {
+		_, err := r.db.ExecContext(ctx,
+			`UPDATE items SET is_public = 1, public_token = ?, public_at = CURRENT_TIMESTAMP
+			  WHERE id = ? AND user_id = ? AND type = 'file'`,
+			token, id, userID)
+		return err
+	}
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE items SET is_public = 0, public_token = NULL, public_at = NULL
+		  WHERE id = ? AND user_id = ? AND type = 'file'`,
+		id, userID)
+	return err
+}
+
+// GetByPublicToken returns a public file by its link token.
+func (r *ItemRepository) GetByPublicToken(ctx context.Context, token string) (*entity.Item, error) {
+	var item entity.Item
+	err := r.db.GetContext(ctx, &item,
+		`SELECT * FROM items WHERE public_token = ? AND is_public = 1 AND type = 'file' LIMIT 1`, token)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	item.SetLocked()
+	return &item, nil
+}
+
 // Delete removes an item row permanently.
 func (r *ItemRepository) Delete(ctx context.Context, id, userID uint64) error {
 	_, err := r.db.ExecContext(ctx,
@@ -303,7 +347,7 @@ func (r *ItemRepository) ListSharesWithUser(ctx context.Context, userID uint64) 
 	var shares []entity.SharedItem
 	err := r.db.SelectContext(ctx, &shares,
 		`SELECT s.id, s.item_id, s.owner_user_id, s.created_at,
-			        i.name AS item_name, i.path AS item_path, i.ext AS item_ext, i.mime AS item_mime, i.size AS item_size,
+			        i.name AS item_name, i.path AS item_path, i.ext AS item_ext, i.mime AS item_mime, COALESCE(i.plain_size, i.size) AS item_size,
 			        i.password_hash AS item_password_hash, i.storage_path AS item_storage_path,
 			        u.email AS owner_email, u.username AS owner_name
 		   FROM item_shares s

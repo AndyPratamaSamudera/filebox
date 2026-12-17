@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -23,32 +24,48 @@ import (
 // ChunkFileMeta bundles the metadata for a chunked upload. It is stored as JSON
 // in the chunk_uploads table so the finalize step can create the item row.
 type ChunkFileMeta struct {
-	Directory string `json:"directory"`
-	Name      string `json:"name"`
-	Ext       string `json:"ext"`
-	MIME      string `json:"mime"`
-	Password  string `json:"password,omitempty"`
+	Directory string   `json:"directory"`
+	Name      string   `json:"name"`
+	Ext       string   `json:"ext"`
+	MIME      string   `json:"mime"`
+	Password  string   `json:"password,omitempty"`
+	Favorite  bool     `json:"favorite,omitempty"`
+	ShareWith []string `json:"share_with,omitempty"`
+	TotalSize int64    `json:"total_size"`
 }
 
 // ChunkUploadService manages chunked upload sessions: create, receive chunks,
 // and assemble them into a final file.
 type ChunkUploadService struct {
-	chunkRepo *repository.ChunkUploadRepository
-	itemRepo  *repository.ItemRepository
-	userRepo  *repository.UserRepository
-	storage   *storage.LocalStorage
-	enc       *encryption.Service
+	chunkRepo    *repository.ChunkUploadRepository
+	itemRepo     *repository.ItemRepository
+	userRepo     *repository.UserRepository
+	storage      *storage.LocalStorage
+	enc          *encryption.Service
+	items        *ItemService
+	maxChunkSize int64
 }
 
-// NewChunkUploadService creates a ChunkUploadService.
-func NewChunkUploadService(chunkRepo *repository.ChunkUploadRepository, itemRepo *repository.ItemRepository, userRepo *repository.UserRepository, st *storage.LocalStorage, enc *encryption.Service) *ChunkUploadService {
+// NewChunkUploadService creates a ChunkUploadService. maxChunkSize caps the
+// chunk size a client may request (0 = no cap).
+func NewChunkUploadService(chunkRepo *repository.ChunkUploadRepository, itemRepo *repository.ItemRepository, userRepo *repository.UserRepository, st *storage.LocalStorage, enc *encryption.Service, items *ItemService, maxChunkSize int64) *ChunkUploadService {
 	return &ChunkUploadService{
-		chunkRepo: chunkRepo,
-		itemRepo:  itemRepo,
-		userRepo:  userRepo,
-		storage:   st,
-		enc:       enc,
+		chunkRepo:    chunkRepo,
+		itemRepo:     itemRepo,
+		userRepo:     userRepo,
+		storage:      st,
+		enc:          enc,
+		items:        items,
+		maxChunkSize: maxChunkSize,
 	}
+}
+
+// expectedChunkLen returns the plaintext length chunk index must have.
+func expectedChunkLen(index, totalChunks int, chunkSize, totalSize int64) int64 {
+	if index < totalChunks-1 {
+		return chunkSize
+	}
+	return totalSize - chunkSize*int64(totalChunks-1)
 }
 
 // Init creates a new chunked upload session and returns its ID.
@@ -56,22 +73,36 @@ func (s *ChunkUploadService) Init(ctx context.Context, userID uint64, chunkSize,
 	if chunkSize <= 0 {
 		return "", NewUserError("chunk size must be positive")
 	}
-	if totalChunks <= 0 {
-		return "", NewUserError("total chunks must be positive")
+	if s.maxChunkSize > 0 && int64(chunkSize) > s.maxChunkSize {
+		return "", NewUserError(fmt.Sprintf("chunk size may not exceed %d bytes", s.maxChunkSize))
 	}
 	if totalSize <= 0 {
 		return "", NewUserError("total size must be positive")
 	}
-
-	ext := meta.Ext
-	if ext == "" {
-		ext = filepath.Ext(meta.Name)
+	wantChunks := (totalSize + int64(chunkSize) - 1) / int64(chunkSize)
+	if int64(totalChunks) != wantChunks {
+		return "", NewUserError(fmt.Sprintf("total chunks must be %d for this file size", wantChunks))
 	}
-	if ext == "" {
-		return "", NewUserError("only files with an extension can be uploaded")
+
+	name := meta.Name
+	if name == "" {
+		name = "file" + meta.Ext
+	}
+	fullName, ext, err := splitFileName(name)
+	if err != nil {
+		return "", err
+	}
+	meta.Name = fullName
+	meta.Ext = ext
+	meta.TotalSize = totalSize
+	if err := ValidateFilePassword(meta.Password, fullName); err != nil {
+		return "", err
 	}
 
 	if _, err := resolveFolderForService(ctx, s.itemRepo, userID, meta.Directory); err != nil {
+		return "", err
+	}
+	if err := checkQuota(ctx, s.userRepo, userID, encryptedSize(totalSize, totalChunks)); err != nil {
 		return "", err
 	}
 
@@ -94,8 +125,14 @@ func (s *ChunkUploadService) Init(ctx context.Context, userID uint64, chunkSize,
 	return uploadID, nil
 }
 
-// UploadChunk receives one plaintext chunk for a session, encrypts it, and
-// stores the ciphertext on disk.
+// encryptedSize is the on-disk size of a file sealed in n blocks.
+func encryptedSize(plain int64, blocks int) uint64 {
+	return uint64(plain) + uint64(blocks)*entity.EncryptionOverhead
+}
+
+// UploadChunk receives one plaintext chunk for a session, checks its length,
+// encrypts it, and stores the ciphertext on disk. Re-sending a chunk replaces
+// it, so clients can safely retry.
 func (s *ChunkUploadService) UploadChunk(ctx context.Context, userID uint64, uploadID string, index int, content io.Reader) error {
 	if index < 0 {
 		return NewUserError("chunk index must be non-negative")
@@ -114,13 +151,18 @@ func (s *ChunkUploadService) UploadChunk(ctx context.Context, userID uint64, upl
 	if index >= cu.TotalChunks {
 		return NewUserError("chunk index out of range")
 	}
+	meta, err := decodeChunkMeta(cu)
+	if err != nil {
+		return err
+	}
 
-	plain, err := io.ReadAll(content)
+	want := expectedChunkLen(index, cu.TotalChunks, int64(cu.ChunkSize), meta.TotalSize)
+	plain, err := io.ReadAll(io.LimitReader(content, want+1))
 	if err != nil {
 		return fmt.Errorf("read chunk: %w", err)
 	}
-	if len(plain) == 0 {
-		return NewUserError("chunk is empty")
+	if int64(len(plain)) != want {
+		return NewUserError(fmt.Sprintf("chunk %d must be %d bytes, got %d", index, want, len(plain)))
 	}
 
 	cipher, err := s.enc.EncryptChunk(plain)
@@ -151,11 +193,23 @@ func (s *ChunkUploadService) Status(ctx context.Context, userID uint64, uploadID
 
 	received := make([]int, 0, len(sizes))
 	for i, size := range sizes {
-		if size > 0 {
+		if size > 0 && i < cu.TotalChunks {
 			received = append(received, i)
 		}
 	}
 	return cu.TotalChunks, received, nil
+}
+
+func decodeChunkMeta(cu *entity.ChunkUpload) (ChunkFileMeta, error) {
+	var meta ChunkFileMeta
+	if err := json.Unmarshal([]byte(cu.Metadata), &meta); err != nil {
+		return meta, fmt.Errorf("decode chunk metadata: %w", err)
+	}
+	if meta.TotalSize <= 0 {
+		// Sessions created by an older server did not record the total size.
+		meta.TotalSize = int64(cu.TotalChunks) * int64(cu.ChunkSize)
+	}
+	return meta, nil
 }
 
 // Complete verifies all chunks are present, assembles them into the final file,
@@ -168,13 +222,28 @@ func (s *ChunkUploadService) Complete(ctx context.Context, userID uint64, upload
 		}
 		return nil, err
 	}
-	if cu.CompletedAt != nil {
+	// Claim the session so two concurrent "complete" calls cannot both
+	// assemble it and create duplicate files.
+	claimed, err := s.chunkRepo.Claim(ctx, uploadID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !claimed {
 		return nil, NewUserError("upload session already completed")
 	}
+	item, err := s.assemble(ctx, userID, cu)
+	if err != nil {
+		_ = s.chunkRepo.Release(context.Background(), uploadID)
+		return nil, err
+	}
+	_ = s.storage.DeleteChunkDir(uploadID)
+	return item, nil
+}
 
-	var meta ChunkFileMeta
-	if err := json.Unmarshal([]byte(cu.Metadata), &meta); err != nil {
-		return nil, fmt.Errorf("decode chunk metadata: %w", err)
+func (s *ChunkUploadService) assemble(ctx context.Context, userID uint64, cu *entity.ChunkUpload) (*entity.Item, error) {
+	meta, err := decodeChunkMeta(cu)
+	if err != nil {
+		return nil, err
 	}
 
 	parent, err := resolveFolderForService(ctx, s.itemRepo, userID, meta.Directory)
@@ -188,35 +257,35 @@ func (s *ChunkUploadService) Complete(ctx context.Context, userID uint64, upload
 		parentPath = parent.Path
 	}
 
-	sizes, err := s.storage.ListChunkSizes(uploadID)
+	sizes, err := s.storage.ListChunkSizes(cu.ID)
 	if err != nil {
 		return nil, err
 	}
-	if len(sizes) != cu.TotalChunks {
-		return nil, NewUserError(fmt.Sprintf("missing chunks: expected %d, got %d", cu.TotalChunks, len(sizes)))
+	if len(sizes) < cu.TotalChunks {
+		return nil, NewUserError(fmt.Sprintf("missing chunks: expected %d, got %d", cu.TotalChunks, countPresent(sizes)))
 	}
-	for i, size := range sizes {
-		if size == 0 {
-			return nil, NewUserError(fmt.Sprintf("chunk %d is empty", i))
+	for i := 0; i < cu.TotalChunks; i++ {
+		want := expectedChunkLen(i, cu.TotalChunks, int64(cu.ChunkSize), meta.TotalSize) + entity.EncryptionOverhead
+		if sizes[i] == 0 {
+			return nil, NewUserError(fmt.Sprintf("chunk %d is missing", i))
+		}
+		if sizes[i] != want {
+			return nil, NewUserError(fmt.Sprintf("chunk %d has the wrong size; upload it again", i))
 		}
 	}
 
-	ext := meta.Ext
-	if ext == "" {
-		ext = filepath.Ext(meta.Name)
-	}
-	if ext == "" {
-		return nil, NewUserError("only files with an extension can be uploaded")
-	}
-	base := strings.TrimSuffix(meta.Name, ext)
-	if err := validateItemName(base); err != nil {
+	fullName, ext, err := splitFileName(meta.Name)
+	if err != nil {
 		return nil, err
 	}
-	uniqueName, err := nextUniqueNameForService(ctx, s.itemRepo, userID, parentID, meta.Name, true)
+	uniqueName, err := uniqueItemName(ctx, s.itemRepo, userID, parentPath, fullName, true, 0)
 	if err != nil {
 		return nil, err
 	}
 	if err := ValidateFilePassword(meta.Password, uniqueName); err != nil {
+		return nil, err
+	}
+	if err := checkQuota(ctx, s.userRepo, userID, encryptedSize(meta.TotalSize, cu.TotalChunks)); err != nil {
 		return nil, err
 	}
 
@@ -229,13 +298,15 @@ func (s *ChunkUploadService) Complete(ctx context.Context, userID uint64, upload
 	relPath := filepath.Join(storage.DirUsers, strconv.FormatUint(userID, 10), uuid.NewString()+".item")
 	finalPath := s.storage.FullPath(relPath)
 
-	assembledSize, err := s.storage.AssembleChunks(uploadID, cu.TotalChunks, finalPath)
+	assembledSize, err := s.storage.AssembleChunks(cu.ID, cu.TotalChunks, finalPath)
 	if err != nil {
+		_ = s.storage.Delete(relPath)
 		return nil, err
 	}
 
 	chunkCount := cu.TotalChunks
 	chunkSize := cu.ChunkSize
+	plainSize := uint64(meta.TotalSize)
 
 	item := &entity.Item{
 		UserID:       userID,
@@ -244,11 +315,14 @@ func (s *ChunkUploadService) Complete(ctx context.Context, userID uint64, upload
 		Name:         uniqueName,
 		Ext:          &ext,
 		Path:         itemPath(parentPath, uniqueName),
+		MIME:         resolveMIME(meta.MIME, ext),
 		Size:         uint64(assembledSize),
+		PlainSize:    &plainSize,
 		StoragePath:  relPath,
 		IsChunked:    true,
 		ChunkCount:   &chunkCount,
 		ChunkSize:    &chunkSize,
+		IsFavorite:   meta.Favorite,
 		PasswordHash: passwordHash,
 	}
 
@@ -257,13 +331,49 @@ func (s *ChunkUploadService) Complete(ctx context.Context, userID uint64, upload
 		_ = s.storage.Delete(relPath)
 		return nil, err
 	}
-
 	_ = s.userRepo.AddStorageUsed(ctx, userID, uint64(assembledSize), false)
-	_ = s.chunkRepo.MarkCompleted(ctx, uploadID)
-	_ = s.storage.DeleteChunkDir(uploadID)
 
-	utils.Log.Info().Uint64("user_id", userID).Uint64("item_id", created.ID).Int64("size", assembledSize).Int("chunks", cu.TotalChunks).Msg("chunked file uploaded")
+	if s.items != nil {
+		for _, email := range meta.ShareWith {
+			email = strings.TrimSpace(strings.ToLower(email))
+			if email == "" {
+				continue
+			}
+			if _, err := s.items.shareByEmail(ctx, userID, created.ID, email); err != nil {
+				utils.Log.Warn().Err(err).Uint64("item_id", created.ID).Msg("failed to auto-share chunked upload")
+			}
+		}
+	}
+
+	utils.Log.Info().Uint64("user_id", userID).Uint64("item_id", created.ID).Int64("size", meta.TotalSize).Int("chunks", cu.TotalChunks).Msg("chunked file uploaded")
 	return created, nil
+}
+
+func countPresent(sizes []int64) int {
+	n := 0
+	for _, size := range sizes {
+		if size > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// CleanupStale removes upload sessions (and their chunk folders) older than
+// maxAge. Finished sessions are kept for the same window so a client polling
+// the status after completion still gets an answer.
+func (s *ChunkUploadService) CleanupStale(ctx context.Context, maxAge time.Duration) (int, error) {
+	ids, err := s.chunkRepo.ListStaleIDs(ctx, time.Now().Add(-maxAge))
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		_ = s.storage.DeleteChunkDir(id)
+		if err := s.chunkRepo.Delete(ctx, id); err != nil {
+			return 0, err
+		}
+	}
+	return len(ids), nil
 }
 
 // resolveFolderForService is a helper to resolve a directory path to a folder item.
@@ -274,40 +384,13 @@ func resolveFolderForService(ctx context.Context, repo *repository.ItemRepositor
 	}
 	item, err := repo.GetByPath(ctx, userID, directory)
 	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, NewUserError("folder not found")
+		}
 		return nil, err
 	}
 	if item.Type != entity.ItemTypeFolder {
 		return nil, NewUserError("path is not a folder")
 	}
 	return item, nil
-}
-
-// nextUniqueNameForService is a helper to find a non-conflicting name.
-func nextUniqueNameForService(ctx context.Context, repo *repository.ItemRepository, userID uint64, parentID *uint64, name string, isFile bool) (string, error) {
-	candidate := name
-	ext := ""
-	base := name
-	if isFile {
-		ext = filepath.Ext(name)
-		base = strings.TrimSuffix(name, ext)
-	}
-	for i := 1; ; i++ {
-		var err error
-		if isFile {
-			_, err = repo.GetByParentAndName(ctx, userID, parentID, base+ext, &ext)
-		} else {
-			_, err = repo.GetByParentAndName(ctx, userID, parentID, candidate, nil)
-		}
-		if errors.Is(err, repository.ErrNotFound) {
-			return candidate, nil
-		}
-		if err != nil {
-			return "", err
-		}
-		if isFile {
-			candidate = fmt.Sprintf("%s_%d%s", base, i, ext)
-		} else {
-			candidate = fmt.Sprintf("%s_%d", name, i)
-		}
-	}
 }

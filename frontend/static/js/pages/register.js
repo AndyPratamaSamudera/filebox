@@ -1,7 +1,7 @@
-import { auth } from '../auth.js?v=16';
-import { iconSvg, logoSvg } from '../icons.js?v=16';
-import { passwordInputHtml, bindPasswordToggles } from '../ui.js?v=16';
-import { authAsideHtml } from './login.js?v=16';
+import { auth } from '../auth.js?v=17';
+import { iconSvg, logoSvg } from '../icons.js?v=17';
+import { passwordInputHtml, bindPasswordToggles } from '../ui.js?v=17';
+import { authAsideHtml } from './login.js?v=17';
 
 export function renderRegister(container, onRegistered) {
   container.innerHTML = `
